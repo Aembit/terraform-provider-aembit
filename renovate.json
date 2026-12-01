@@ -9,18 +9,17 @@
   "pinDigests": true,
   "prHourlyLimit": 0,
   "prConcurrentLimit": 0,
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "packageRules": [
     {
-      "description": "Prevent Renovate from attempting to pin Docker digests on action inputs (e.g., renovate-version)",
+      "description": "Prevent Renovate from attempting to pin digests on GitHub Action with: inputs (e.g., golangci-lint version, renovate-version)",
       "matchManagers": [
         "github-actions"
       ],
       "matchDepTypes": [
         "uses-with"
-      ],
-      "matchPackageNames": [
-        "ghcr.io/renovatebot/renovate"
       ],
       "pinDigests": false
     },
@@ -34,7 +33,7 @@
     },
     {
       "matchManagers": ["gomod"],
-      "matchDepTypes": ["golang"],
+      "matchDepTypes": ["golang", "toolchain"],
       "rangeStrategy": "bump"
     },
     {
@@ -48,13 +47,6 @@
       "groupName": "GitHub Actions (all versions)",
       "separateMajorMinor": false,
       "groupSingleUpdates": true
-    },
-    {
-      "matchManagers": ["dockerfile", "docker-compose"],
-      "groupName": "Docker dependencies (all versions)",
-      "separateMajorMinor": false,
-      "groupSingleUpdates": true,
-      "minimumReleaseAgeBehaviour": "timestamp-optional"
     }
   ]
 }
