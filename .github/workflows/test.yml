@@ -48,7 +48,7 @@ jobs:
           token: ${{ steps.generate-token.outputs.token }}
           ref: ${{ inputs.regression && 'main' || '' }}
           submodules: recursive
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           TAR_OPTIONS: "--skip-old-files"
         with:
@@ -78,7 +78,7 @@ jobs:
           token: ${{ steps.generate-token.outputs.token }}
           submodules: recursive
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           TAR_OPTIONS: "--skip-old-files"
         with:
@@ -141,7 +141,7 @@ jobs:
           token: ${{ steps.generate-token.outputs.token }}
           ref: ${{ inputs.regression && 'main' || '' }}
           submodules: recursive
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           TAR_OPTIONS: "--skip-old-files"
         with:
