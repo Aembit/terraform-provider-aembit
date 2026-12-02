@@ -16,10 +16,11 @@ Releases are driven by SemVer Git tags pushed to `main` after CI passes. Two dis
 Both `release-rc.yml` and `release.yml` execute [`.github/workflows/_release-validate.yml`](.github/workflows/_release-validate.yml) before GoReleaser runs. Release builds will fail unless every check passes:
 
 1. **Tag SemVer Validation**: Verifies `github.ref_name` strictly matches the expected GA or pre-release SemVer regex.
-2. **Submodule Alignment (`aembit_api_client`)**: Confirms the checked-out `aembit_api_client` submodule commit matches or is an ancestor of `origin/main` (preventing releases pointing to unmerged submodule branches).
-3. **Build & Lint**: Runs `go mod download`, `go build -v .`, and `golangci-lint`.
-4. **Unit Tests**: Runs `go test -race ./...`.
-5. **Documentation Drift Check**: Runs `go generate ./...` and asserts `git diff --compact-summary --ignore-space-at-eol --exit-code` produces zero uncommitted changes.
+2. **Main Branch Ancestry**: Confirms the tagged commit (`github.sha`) is contained in `origin/main` (preventing releases from unmerged feature or topic branches).
+3. **Submodule Alignment (`aembit_api_client`)**: Confirms the checked-out `aembit_api_client` submodule commit matches or is an ancestor of `origin/main` (preventing releases pointing to unmerged submodule branches).
+4. **Build & Lint**: Runs `go mod download`, `go build -v .`, and `golangci-lint`.
+5. **Unit Tests**: Runs `go test -race ./...`.
+6. **Documentation Drift Check**: Runs `go generate ./...` and asserts `git diff --compact-summary --ignore-space-at-eol --exit-code` produces zero uncommitted changes.
 
 > **Note:** Full `TF_ACC=1` acceptance tests run automatically on pull requests and pushes to `main` via [`.github/workflows/test.yml`](.github/workflows/test.yml). Ensure `Tests` is green on the target `main` commit before tagging an RC or GA release.
 

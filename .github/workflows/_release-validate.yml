@@ -46,6 +46,22 @@ jobs:
         with:
           token: ${{ steps.generate-token.outputs.token }}
           submodules: recursive
+          fetch-depth: 0
+
+      - name: Verify Tagged Commit Is on origin/main
+        run: |
+          if [ -z "$GITHUB_SHA" ]; then
+            echo "::error::GITHUB_SHA is empty; cannot verify commit ancestry against origin/main"
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          MAIN_SHA=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD; then
+            echo "Tagged commit $GITHUB_SHA is contained in origin/main ($MAIN_SHA)"
+          else
+            echo "::error::Tagged commit $GITHUB_SHA is not contained in origin/main ($MAIN_SHA). Releases must be tagged from main."
+            exit 1
+          fi
 
       - name: Verify Submodule aembit_api_client Tracks origin/main
         run: |
