@@ -8,8 +8,8 @@ Releases are driven by SemVer Git tags pushed to `main` after CI passes. Two dis
 
 | Release Type | Tag Format | Matching Regex | Workflow | Behavior |
 | :--- | :--- | :--- | :--- | :--- |
-| **Release Candidate (RC) / Pre-release** | `vX.Y.Z-rc.N` (e.g., `v1.37.0-rc.1`) | `^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$` (triggered by `v*-*`) | [`.github/workflows/release-rc.yml`](.github/workflows/release-rc.yml) | Runs pre-flight validation, builds & GPG-signs `dist/` via `goreleaser release --clean --skip=publish`, stages the registry manifest, and uploads the `terraform-provider-aembit` GitHub Actions artifact (30-day retention). **Does not** create a GitHub Release or trigger the `registry.terraform.io` webhook. |
-| **General Availability (GA)** | `vX.Y.Z` (e.g., `v1.37.0`) | `^v[0-9]+\.[0-9]+\.[0-9]+$` (triggered by `v*`, excluding `v*-*`) | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Runs pre-flight validation, builds & GPG-signs archives, attaches all release assets to the GitHub Release, uploads the `terraform-provider-aembit` workflow artifact (14-day retention), and triggers Terraform Registry publication. |
+| **Release Candidate (RC) / Pre-release** | `vX.Y.Z-rc.N` (e.g., `v1.37.0-rc.1`) | `^v(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)-(0\|[1-9][0-9]*\|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0\|[1-9][0-9]*\|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*$` (triggered by `v*-*`) | [`.github/workflows/release-rc.yml`](.github/workflows/release-rc.yml) | Runs pre-flight validation, builds & GPG-signs `dist/` via `goreleaser release --clean --skip=publish`, stages the registry manifest, and uploads the `terraform-provider-aembit` GitHub Actions artifact (30-day retention). **Does not** create a GitHub Release or trigger the `registry.terraform.io` webhook. |
+| **General Availability (GA)** | `vX.Y.Z` (e.g., `v1.37.0`) | `^v(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)\.(0\|[1-9][0-9]*)$` (triggered by `v*`, excluding `v*-*`) | [`.github/workflows/release.yml`](.github/workflows/release.yml) | Runs pre-flight validation, builds & GPG-signs archives, attaches all release assets to the GitHub Release, uploads the `terraform-provider-aembit` workflow artifact (14-day retention), and triggers Terraform Registry publication. |
 
 ## Pre-Flight Quality Gate
 
@@ -67,7 +67,7 @@ Create the mirror directory for `registry.terraform.io/aembit/aembit` and copy y
 
 ```bash
 mkdir -p ~/.terraform.d/plugins/registry.terraform.io/aembit/aembit
-cp ./rc-dist/terraform-provider-aembit_1.37.0-rc.1_darwin_arm64.zip \
+cp ./terraform-provider-aembit_1.37.0-rc.1_darwin_arm64.zip \
   ~/.terraform.d/plugins/registry.terraform.io/aembit/aembit/
 ```
 
@@ -116,15 +116,15 @@ When finished testing, remove or comment out the `~/.terraformrc` override (or d
 
 GA releases publish to GitHub Releases and the Terraform Registry while preserving maintainer-authored AI release notes:
 
-1. **Generate Release Notes & Create the GitHub Release / Tag**:
-   - Maintainers generate AI release notes (or draft release notes) and create the GitHub Release (either published or as a draft) alongside the `vX.Y.Z` tag (e.g., `v1.37.0`) at creation time.
-   - Pushing or creating the `vX.Y.Z` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml).
-2. **GoReleaser Preserves Existing Release Notes**:
-   - [`.goreleaser.yaml`](.goreleaser.yaml) is configured with:
-     - `release.mode: keep-existing` — leaves the pre-populated AI release body untouched.
-     - `release.use_existing_draft: true` — attaches build assets to an existing draft release and publishes it once uploads succeed (or updates the already-created release).
+1. **Generate Release Notes & Create/Publish the GitHub Release with Tag**:
+   - Maintainers generate AI release notes and create and publish the GitHub Release alongside the `vX.Y.Z` tag (e.g., `v1.37.0`) at tag creation time.
+   - Creating the `vX.Y.Z` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml).
+2. **GoReleaser Finds the Release by Tag & Preserves Existing Release Notes**:
+   - [`.goreleaser.yaml`](.goreleaser.yaml) omits `use_existing_draft` (default `false`) and is configured with:
+     - `release.mode: keep-existing` — looks up the existing GitHub Release by tag (`GetReleaseByTag`) regardless of release title and leaves the pre-populated AI release body verbatim.
      - `changelog.disable: true` — prevents GoReleaser from overwriting notes with an auto-generated commit log.
      - `release.prerelease: auto` and `make_latest: '{{ if .Prerelease }}false{{ else }}true{{ end }}'` — marks GA tags as the latest release while preventing accidental pre-release promotion.
+     - GoReleaser then attaches all signed archives, checksums, signature, and manifest to that release.
 3. **Attached Assets & Registry Sync**:
    - GoReleaser builds cross-platform binaries, packages `.zip` archives, signs `SHA256SUMS` with the Aembit GPG key (`PGP_PRIVATE_KEY`), and attaches:
      - `terraform-provider-aembit_<version>_<os>_<arch>.zip` archives

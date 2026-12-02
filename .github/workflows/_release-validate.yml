@@ -104,3 +104,9 @@ jobs:
         run: |
           git diff --compact-summary --ignore-space-at-eol --exit-code || \
             (echo "::error::Unexpected difference in directories after code generation. Run 'go generate ./...' and commit the updated docs."; exit 1)
+          UNTRACKED_DOCS=$(git ls-files --others --exclude-standard -- docs/ examples/)
+          if [ -n "$UNTRACKED_DOCS" ]; then
+            echo "::error::Untracked generated files detected after code generation. Run 'go generate ./...' and commit them:"
+            echo "$UNTRACKED_DOCS"
+            exit 1
+          fi

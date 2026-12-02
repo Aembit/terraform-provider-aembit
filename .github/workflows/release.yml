@@ -18,7 +18,7 @@ jobs:
   validate:
     uses: ./.github/workflows/_release-validate.yml
     with:
-      tag_regex: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+      tag_regex: '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
     secrets:
       SUBMODULE_CHECKOUT_CLIENT_ID: ${{ secrets.SUBMODULE_CHECKOUT_CLIENT_ID }}
       SUBMODULE_CHECKOUT_PRIVATE_KEY: ${{ secrets.SUBMODULE_CHECKOUT_PRIVATE_KEY }}
