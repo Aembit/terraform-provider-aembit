@@ -52,6 +52,10 @@ signs:
       - "--detach-sign"
       - "${artifact}"
 release:
+  mode: keep-existing
+  use_existing_draft: true
+  prerelease: auto
+  make_latest: '{{ if .Prerelease }}false{{ else }}true{{ end }}'
   extra_files:
     - glob: 'terraform-registry-manifest.json'
       name_template: '{{ .ProjectName }}_{{ .Version }}_manifest.json'

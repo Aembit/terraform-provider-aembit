@@ -1,0 +1,74 @@
+# Terraform Provider release candidate workflow.
+name: Release Candidate
+
+# This GitHub action builds and signs a release candidate when a pre-release
+# SemVer tag that matches "v*-*" (e.g. v1.36.0-rc1) is created, without
+# publishing a GitHub Release.
+on:
+  push:
+    tags:
+      - 'v*-*'
+
+# Ensure only one workflow run at a time
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    uses: ./.github/workflows/_release-validate.yml
+    with:
+      tag_regex: '^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$'
+    secrets:
+      SUBMODULE_CHECKOUT_CLIENT_ID: ${{ secrets.SUBMODULE_CHECKOUT_CLIENT_ID }}
+      SUBMODULE_CHECKOUT_PRIVATE_KEY: ${{ secrets.SUBMODULE_CHECKOUT_PRIVATE_KEY }}
+
+  goreleaser:
+    name: GoReleaser Release Candidate
+    needs: validate
+    runs-on: ubuntu-latest
+    # Read-only permissions are sufficient because --skip=publish does not create
+    # or modify a GitHub Release.
+    permissions:
+      contents: read
+    steps:
+      - name: Generate a token
+        id: generate-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.SUBMODULE_CHECKOUT_CLIENT_ID }}
+          private-key: ${{ secrets.SUBMODULE_CHECKOUT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.generate-token.outputs.token }}
+          submodules: recursive
+          fetch-depth: 0  # Allow goreleaser to access older tag information.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+      - name: Import GPG key
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
+        id: import_gpg
+        with:
+          gpg_private_key: ${{ secrets.PGP_PRIVATE_KEY }}
+          #passphrase: ${{ secrets.PASSPHRASE }}
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: '~> v2'
+          args: release --clean --skip=publish
+        env:
+          GPG_FINGERPRINT: ${{ steps.import_gpg.outputs.fingerprint }}
+      - name: Stage Registry Manifest in dist
+        run: |
+          PROJECT_NAME=$(jq -r '.project_name' dist/metadata.json)
+          VERSION=$(jq -r '.version' dist/metadata.json)
+          cp terraform-registry-manifest.json "dist/${PROJECT_NAME}_${VERSION}_manifest.json"
+      - name: Archive Release Candidate Build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: terraform-provider-aembit
+          path: dist
+          retention-days: 30

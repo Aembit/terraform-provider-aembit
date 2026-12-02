@@ -1,0 +1,106 @@
+# Reusable pre-flight validation workflow for GA and RC releases.
+name: Release Validation
+
+on:
+  workflow_call:
+    inputs:
+      tag_regex:
+        description: Regular expression to validate the release tag (github.ref_name)
+        required: true
+        type: string
+    secrets:
+      SUBMODULE_CHECKOUT_CLIENT_ID:
+        description: GitHub App client ID for submodule checkout
+        required: true
+      SUBMODULE_CHECKOUT_PRIVATE_KEY:
+        description: GitHub App private key for submodule checkout
+        required: true
+
+jobs:
+  validate:
+    name: Validate Release Pre-flight
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Validate Tag Format
+        env:
+          TAG_REGEX: ${{ inputs.tag_regex }}
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ $TAG_REGEX ]]; then
+            echo "::error::Tag '$GITHUB_REF_NAME' does not match required pattern '$TAG_REGEX'"
+            exit 1
+          fi
+          echo "Tag '$GITHUB_REF_NAME' matches required pattern '$TAG_REGEX'"
+
+      - name: Generate a token
+        id: generate-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.SUBMODULE_CHECKOUT_CLIENT_ID }}
+          private-key: ${{ secrets.SUBMODULE_CHECKOUT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+
+      - name: Checkout Source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.generate-token.outputs.token }}
+          submodules: recursive
+
+      - name: Verify Submodule aembit_api_client Tracks origin/main
+        run: |
+          git submodule status aembit_api_client
+          SUBMODULE_SHA=$(git ls-files --stage aembit_api_client | awk '{print $2}')
+          if [ -z "$SUBMODULE_SHA" ]; then
+            echo "::error::Could not determine checked-out commit SHA for submodule aembit_api_client"
+            exit 1
+          fi
+
+          MAIN_SHA=$(git -C aembit_api_client ls-remote --heads origin main | awk '{print $1}')
+          if [ -z "$MAIN_SHA" ]; then
+            echo "::error::Could not resolve origin/main for submodule aembit_api_client via git ls-remote"
+            exit 1
+          fi
+
+          if [ "$SUBMODULE_SHA" = "$MAIN_SHA" ]; then
+            echo "aembit_api_client ($SUBMODULE_SHA) matches origin/main ($MAIN_SHA)"
+          else
+            git -C aembit_api_client fetch --no-tags origin main
+            if git -C aembit_api_client merge-base --is-ancestor "$SUBMODULE_SHA" FETCH_HEAD; then
+              echo "aembit_api_client ($SUBMODULE_SHA) is an ancestor of origin/main ($MAIN_SHA)"
+            else
+              echo "::error::aembit_api_client commit $SUBMODULE_SHA does not track origin/main ($MAIN_SHA)"
+              exit 1
+            fi
+          fi
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Download Go Modules
+        run: go mod download
+
+      - name: Build Provider
+        run: go build -v .
+
+      - name: Run Linters
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: latest
+
+      - name: Run Unit Tests
+        run: go test -race ./...
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+
+      - name: Generate Docs
+        run: go generate ./...
+
+      - name: Verify Generated Docs Are Up To Date
+        run: |
+          git diff --compact-summary --ignore-space-at-eol --exit-code || \
+            (echo "::error::Unexpected difference in directories after code generation. Run 'go generate ./...' and commit the updated docs."; exit 1)

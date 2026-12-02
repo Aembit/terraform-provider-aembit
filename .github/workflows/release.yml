@@ -1,12 +1,13 @@
 # Terraform Provider release workflow.
 name: Release
 
-# This GitHub action creates a release when a tag that matches the pattern
-# "v*" (e.g. v0.1.0) is created.
+# This GitHub action creates a release when a stable GA tag that matches
+# "v*" without a pre-release suffix (e.g. v0.1.0) is created.
 on:
   push:
     tags:
       - 'v*'
+      - '!v*-*'
 
 # Ensure only one workflow run at a time
 concurrency:
@@ -14,8 +15,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  validate:
+    uses: ./.github/workflows/_release-validate.yml
+    with:
+      tag_regex: '^v[0-9]+\.[0-9]+\.[0-9]+$'
+    secrets:
+      SUBMODULE_CHECKOUT_CLIENT_ID: ${{ secrets.SUBMODULE_CHECKOUT_CLIENT_ID }}
+      SUBMODULE_CHECKOUT_PRIVATE_KEY: ${{ secrets.SUBMODULE_CHECKOUT_PRIVATE_KEY }}
+
   goreleaser:
     name: GoReleaser Release
+    needs: validate
     runs-on: ubuntu-latest
     # Releases need permissions to read and write the repository contents.
     # GitHub considers creating releases and uploading assets as writing contents.

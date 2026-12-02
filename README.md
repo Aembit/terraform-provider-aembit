@@ -53,3 +53,7 @@ This can be completed with the following commands.
 go get -u
 go mod tidy
 ```
+
+## Release Process
+
+See [RELEASE.md](RELEASE.md) for instructions on Release Candidate (`vX.Y.Z-rc.N`) validation, local `filesystem_mirror` testing, and General Availability (`vX.Y.Z`) publishing.
