@@ -113,16 +113,16 @@ terraform plan
 
 When finished testing, remove or comment out the `~/.terraformrc` override (or delete the RC `.zip` from `~/.terraform.d/plugins/registry.terraform.io/aembit/aembit/`) so normal Registry resolution resumes.
 
-## Publishing a GA Release with AI Release Notes
+## Publishing a GA Release with Custom Release Notes
 
-GA releases publish to GitHub Releases and the Terraform Registry while preserving maintainer-authored AI release notes:
+GA releases publish to GitHub Releases and the Terraform Registry while preserving maintainer-authored release notes:
 
-1. **Generate Release Notes & Create/Publish the GitHub Release with Tag**:
-   - Maintainers generate AI release notes and create and publish the GitHub Release alongside the `vX.Y.Z` tag (e.g., `v1.37.0`) at tag creation time.
+1. **Author Release Notes & Create/Publish the GitHub Release with Tag**:
+   - Maintainers write release notes and create and publish the GitHub Release alongside the `vX.Y.Z` tag (e.g., `v1.37.0`) at tag creation time.
    - Creating the `vX.Y.Z` tag triggers [`.github/workflows/release.yml`](.github/workflows/release.yml).
 2. **GoReleaser Finds the Release by Tag & Preserves Existing Release Notes**:
    - [`.goreleaser.yaml`](.goreleaser.yaml) omits `use_existing_draft` (default `false`) and is configured with:
-     - `release.mode: keep-existing` — looks up the existing GitHub Release by tag (`GetReleaseByTag`) regardless of release title and leaves the pre-populated AI release body verbatim.
+     - `release.mode: keep-existing` — looks up the existing GitHub Release by tag (`GetReleaseByTag`) regardless of release title and leaves the pre-populated release body verbatim.
      - `changelog.disable: true` — prevents GoReleaser from overwriting notes with an auto-generated commit log.
      - `release.prerelease: auto` and `make_latest: '{{ if .Prerelease }}false{{ else }}true{{ end }}'` — marks GA tags as the latest release while preventing accidental pre-release promotion.
      - GoReleaser then attaches all signed archives, checksums, signature, and manifest to that release.
