@@ -12,6 +12,23 @@
   "dependencyDashboard": {
     "enabled": true
   },
+  "terraform": {
+    "managerFilePatterns": [
+      "/^main\\.tf$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track pinned Terraform CLI versions in GitHub Actions workflows",
+      "managerFilePatterns": [
+        "/^\\.github\\/workflows\\/(build|test|_release-validate)\\.yml$/"
+      ],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)\\s*\\n\\s*(?:terraform_version:\\s*|PRIMARY_TF_VERSION=)\"?(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)\"?"
+      ]
+    }
+  ],
   "packageRules": [
     {
       "description": "Prevent Renovate from attempting to pin digests on GitHub Action with: inputs (e.g., golangci-lint version, renovate-version)",
@@ -47,6 +64,43 @@
       "groupName": "GitHub Actions (all versions)",
       "separateMajorMinor": false,
       "groupSingleUpdates": true
+    },
+    {
+      "description": "Maintain exact pins for root Terraform configuration",
+      "matchManagers": ["terraform"],
+      "rangeStrategy": "pin",
+      "groupName": "Terraform dependencies (all versions)",
+      "separateMajorMinor": false,
+      "groupSingleUpdates": true
+    },
+    {
+      "description": "Hold HashiCorp Go module updates pending verification following the December 5, 2026 HashiCorp release signing key compromise",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["/^github\\.com\\/hashicorp\\//"],
+      "groupName": "HashiCorp Go modules (incident hold)",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Hold HashiCorp GitHub Action updates pending verification following the December 5, 2026 HashiCorp release signing key compromise",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["/^hashicorp\\//"],
+      "excludePackageNames": ["hashicorp/terraform"],
+      "groupName": "HashiCorp GitHub Actions (incident hold)",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Hold HashiCorp Terraform CLI and provider updates pending verification following the December 5, 2026 HashiCorp release signing key compromise",
+      "matchManagers": ["terraform", "custom.regex"],
+      "matchPackageNames": ["hashicorp/terraform", "/^hashicorp\\//"],
+      "groupName": "HashiCorp Terraform CLI and providers (incident hold)",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Group GitHub Actions-extracted Terraform CLI version updates with the Terraform CLI hold group",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["hashicorp/terraform"],
+      "groupName": "HashiCorp Terraform CLI and providers (incident hold)",
+      "dependencyDashboardApproval": true
     }
   ]
 }
