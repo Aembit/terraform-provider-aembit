@@ -13,10 +13,34 @@ import (
 )
 
 const (
-	testServerWorkloadResource         = "aembit_server_workload.test"
-	testServerWorkloadResourceWildcard = "aembit_server_workload.test_wildcard"
-	serverWorkloadEndpointHost         = "service_endpoint.host"
+	testServerWorkloadResource             = "aembit_server_workload.test"
+	testServerWorkloadResourceWildcard     = "aembit_server_workload.test_wildcard"
+	testServerWorkloadResourceMCPEmptyPath = "aembit_server_workload.test_mcp_empty_url_path"
+	testServerWorkloadResourceMCPWithPath  = "aembit_server_workload.test_mcp_with_url_path"
+	serverWorkloadEndpointHost             = "service_endpoint.host"
 )
+
+// testCheckMCPConnectorURL verifies that an MCP Server Workload's computed aembit_mcp_connector_url
+// matches the hosted MCP Identity Gateway URL derived from the client's tenant, stack domain, and ID.
+func testCheckMCPConnectorURL(resourceName string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs, ok := s.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("Not found: %s", resourceName)
+		}
+		expected := formatMCPConnectorURL(testClient.StackDomain, testClient.Tenant, rs.Primary.ID)
+		actual := rs.Primary.Attributes["service_endpoint.aembit_mcp_connector_url"]
+		if actual != expected {
+			return fmt.Errorf(
+				"%s: expected service_endpoint.aembit_mcp_connector_url=%q, got %q",
+				resourceName,
+				expected,
+				actual,
+			)
+		}
+		return nil
+	}
+}
 
 func testDeleteServerWorkload(resourceName string) resource.TestCheckFunc {
 	return func(s *terraform.State) error {
@@ -132,6 +156,13 @@ func TestAccServerWorkloadResource(t *testing.T) {
 					),
 					// Verify placeholder ID is set
 					resource.TestCheckResourceAttrSet(testServerWorkloadResource, "id"),
+					// Verify aembit_mcp_connector_url is unset for HTTP and populated for MCP workloads.
+					resource.TestCheckNoResourceAttr(
+						testServerWorkloadResource,
+						"service_endpoint.aembit_mcp_connector_url",
+					),
+					testCheckMCPConnectorURL(testServerWorkloadResourceMCPEmptyPath),
+					testCheckMCPConnectorURL(testServerWorkloadResourceMCPWithPath),
 				),
 			},
 			// Test Aembit API Removal causes re-create with non-empty plan
@@ -187,6 +218,13 @@ func TestAccServerWorkloadResource(t *testing.T) {
 						"service_endpoint.http_headers.%",
 						"0",
 					),
+					// Verify aembit_mcp_connector_url remains unset for HTTP and populated for MCP workloads after update.
+					resource.TestCheckNoResourceAttr(
+						testServerWorkloadResource,
+						"service_endpoint.aembit_mcp_connector_url",
+					),
+					testCheckMCPConnectorURL(testServerWorkloadResourceMCPEmptyPath),
+					testCheckMCPConnectorURL(testServerWorkloadResourceMCPWithPath),
 				),
 			},
 			// Delete testing automatically occurs in TestCase
