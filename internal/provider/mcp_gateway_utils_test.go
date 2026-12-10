@@ -22,8 +22,8 @@ func TestFormatMCPConnectorURL(t *testing.T) {
 		name, stackDomain, tenant, workloadID, want string
 	}{
 		{"regional prod", "useast2.aembit.io", "a12345", id, "https://a12345.useast2.mcpgateway.aembit.io/mcp/" + id},
-		{"dedicated stack", "useast2.starbucks-aembit.com", "a12345", id, "https://a12345.useast2.mcpgateway.starbucks-aembit.com/mcp/" + id},
-		{"dev stack", "devbroadangle.aembit-eng.com", "a12345", id, "https://a12345.devbroadangle.mcpgateway.aembit-eng.com/mcp/" + id},
+		{"dedicated stack", "useast2.example-aembit.com", "a12345", id, "https://a12345.useast2.mcpgateway.example-aembit.com/mcp/" + id},
+		{"dev stack", "devstack.aembit-eng.com", "a12345", id, "https://a12345.devstack.mcpgateway.aembit-eng.com/mcp/" + id},
 		{"qa2 stack", "qa2.aembit-eng.com", "a12345", id, "https://a12345.mcpgateway.qa2.aembit-eng.com/mcp/" + id},
 		{"qa normalized to qa2", "qa.aembit-eng.com", "a12345", id, "https://a12345.mcpgateway.qa2.aembit-eng.com/mcp/" + id},
 		{"uppercase qa with spaces", "  QA12.AEMBIT-ENG.COM  ", "a12345", id, "https://a12345.mcpgateway.QA12.AEMBIT-ENG.COM/mcp/" + id},
