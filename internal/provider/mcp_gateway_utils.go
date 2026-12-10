@@ -10,6 +10,8 @@ const (
 	qaStackLabel = "qa"
 	// qaGatewaySubdomain is the canonical QA MCP Identity Gateway subdomain label.
 	qaGatewaySubdomain = "qa2"
+	// qaEngDomainLabel is the second-level engineering domain label for QA stacks.
+	qaEngDomainLabel = "aembit-eng"
 	// mcpGatewayLabel is the hosted MCP Identity Gateway DNS label.
 	mcpGatewayLabel = "mcpgateway"
 )
@@ -44,18 +46,17 @@ func isQAStackDomain(stackDomain string) bool {
 	parts := strings.Split(clean, ".")
 	return len(parts) == 3 &&
 		isQALabel(parts[0]) &&
-		strings.EqualFold(parts[1], "aembit-eng") &&
+		strings.EqualFold(parts[1], qaEngDomainLabel) &&
 		strings.EqualFold(parts[2], "com")
 }
 
-// stripHTTPScheme removes a leading http:// or https:// scheme (case-insensitive) from input.
+// stripHTTPScheme removes a leading http or https scheme (case-insensitive) from input.
 func stripHTTPScheme(input string) string {
-	lower := strings.ToLower(input)
-	if strings.HasPrefix(lower, "https://") {
-		return input[len("https://"):]
-	}
-	if strings.HasPrefix(lower, "http://") {
-		return input[len("http://"):]
+	if idx := strings.Index(input, "://"); idx >= 0 {
+		scheme := strings.ToLower(input[:idx])
+		if scheme == "https" || scheme == "http" {
+			return input[idx+3:]
+		}
 	}
 	return input
 }
@@ -91,7 +92,7 @@ func normalizeQAMCPGatewayHost(host string) string {
 		parts[0] != "" &&
 		isQALabel(parts[1]) &&
 		strings.EqualFold(parts[2], mcpGatewayLabel) &&
-		strings.EqualFold(parts[3], "aembit-eng") &&
+		strings.EqualFold(parts[3], qaEngDomainLabel) &&
 		strings.EqualFold(parts[4], "com") {
 		return fmt.Sprintf(
 			"%s.%s.%s.%s.%s",
@@ -106,7 +107,7 @@ func normalizeQAMCPGatewayHost(host string) string {
 	if len(parts) == 4 &&
 		isQALabel(parts[0]) &&
 		strings.EqualFold(parts[1], mcpGatewayLabel) &&
-		strings.EqualFold(parts[2], "aembit-eng") &&
+		strings.EqualFold(parts[2], qaEngDomainLabel) &&
 		strings.EqualFold(parts[3], "com") {
 		return fmt.Sprintf(
 			"%s.%s.%s.%s",
@@ -121,7 +122,7 @@ func normalizeQAMCPGatewayHost(host string) string {
 		parts[0] != "" &&
 		strings.EqualFold(parts[1], mcpGatewayLabel) &&
 		strings.EqualFold(parts[2], qaStackLabel) &&
-		strings.EqualFold(parts[3], "aembit-eng") &&
+		strings.EqualFold(parts[3], qaEngDomainLabel) &&
 		strings.EqualFold(parts[4], "com") {
 		return fmt.Sprintf(
 			"%s.%s.%s.%s.%s",
@@ -136,7 +137,7 @@ func normalizeQAMCPGatewayHost(host string) string {
 	if len(parts) == 4 &&
 		strings.EqualFold(parts[0], mcpGatewayLabel) &&
 		strings.EqualFold(parts[1], qaStackLabel) &&
-		strings.EqualFold(parts[2], "aembit-eng") &&
+		strings.EqualFold(parts[2], qaEngDomainLabel) &&
 		strings.EqualFold(parts[3], "com") {
 		return fmt.Sprintf(
 			"%s.%s.%s.%s",
