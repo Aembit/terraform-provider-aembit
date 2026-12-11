@@ -140,7 +140,7 @@ func (d *serverWorkloadsDataSource) Schema(
 									Computed:    true,
 								},
 								"http_headers": schema.MapAttribute{
-									Description: "HTTP Headers are key-value pairs.",
+									Description: "HTTP Headers are key-value pairs. A header value that contains a `${...}` template is a Dynamic header: Aembit Edge resolves the template on each request.",
 									ElementType: types.StringType,
 									Optional:    true,
 								},
