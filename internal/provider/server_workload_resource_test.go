@@ -7,9 +7,14 @@ import (
 	"regexp"
 	"testing"
 
+	"terraform-provider-aembit/internal/provider/models"
+
+	"aembit.io/aembit"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/stretchr/testify/assert"
 )
 
 const (
@@ -107,7 +112,17 @@ func TestAccServerWorkloadResource(t *testing.T) {
 					resource.TestCheckResourceAttr(
 						testServerWorkloadResource,
 						"service_endpoint.http_headers.%",
-						"3",
+						"4",
+					),
+					resource.TestCheckResourceAttr(
+						testServerWorkloadResource,
+						"service_endpoint.http_headers.x-agent-id",
+						"${http.request.headers.x-agent-id}",
+					),
+					resource.TestCheckResourceAttr(
+						testServerWorkloadResourceWildcard,
+						"service_endpoint.http_headers.x-agent-id",
+						"${http.request.headers.x-agent-id}",
 					),
 					resource.TestCheckResourceAttr(
 						testServerWorkloadResource,
@@ -187,6 +202,16 @@ func TestAccServerWorkloadResource(t *testing.T) {
 						"service_endpoint.http_headers.%",
 						"0",
 					),
+					resource.TestCheckResourceAttr(
+						testServerWorkloadResourceWildcard,
+						"service_endpoint.http_headers.accept",
+						"application/json",
+					),
+					resource.TestCheckResourceAttr(
+						testServerWorkloadResourceWildcard,
+						"service_endpoint.http_headers.x-agent-id",
+						"${http.request.headers.x-user-id}",
+					),
 				),
 			},
 			// Delete testing automatically occurs in TestCase
@@ -207,4 +232,66 @@ func TestAccServerWorkloadInvalidResource(t *testing.T) {
 			},
 		},
 	})
+}
+
+const testDynamicHeaderValue = "${http.request.headers.x-agent-id}"
+
+func TestConvertServerWorkloadModelToDTO_SetsDynamicValueTypeForTemplateHeaders(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	testCases := []struct {
+		name              string
+		value             string
+		expectedValueType string
+	}{
+		{name: "full template is dynamic", value: testDynamicHeaderValue, expectedValueType: httpHeaderValueTypeDynamic},
+		{name: "template with prefix is dynamic", value: "agent-${http.request.headers['x-agent-id']}", expectedValueType: httpHeaderValueTypeDynamic},
+		{name: "marker only is literal", value: "${", expectedValueType: ""},
+		{name: "empty template is literal", value: "${}", expectedValueType: ""},
+		{name: "unclosed template is literal", value: "price ${5", expectedValueType: ""},
+		{name: "plain value is literal", value: "*/*", expectedValueType: ""},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			model := models.ServerWorkloadResourceModel{
+				Name: types.StringValue("Unit Test"),
+				Tags: types.MapNull(types.StringType),
+				ServiceEndpoint: &models.ServiceEndpointModel{
+					HTTPHeaders: types.MapValueMust(types.StringType, map[string]attr.Value{
+						"x-test": types.StringValue(tc.value),
+					}),
+				},
+			}
+
+			dto := convertServerWorkloadModelToDTO(ctx, model, nil, nil)
+
+			assert.Equal(t, []aembit.ServerWorkloadHTTPHeader{
+				{Key: "x-test", Value: tc.value, ValueType: tc.expectedValueType},
+			}, dto.ServiceEndpoint.HTTPHeaders)
+		})
+	}
+}
+
+func TestConvertServerWorkloadDTOToModel_KeepsLiteralAndDynamicHeadersInMap(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	dto := aembit.ServerWorkloadExternalDTO{
+		ServiceEndpoint: aembit.WorkloadServiceEndpointDTO{HTTPHeaders: []aembit.ServerWorkloadHTTPHeader{
+			{Key: "accept", Value: "*/*", ValueType: "literal"},
+			{Key: "x-agent-id", Value: testDynamicHeaderValue, ValueType: httpHeaderValueTypeDynamic},
+		}},
+	}
+	prior := &models.ServerWorkloadResourceModel{Tags: types.MapNull(types.StringType)}
+
+	model := convertServerWorkloadDTOToModel(ctx, dto, prior, "tenant", "stack")
+
+	expected := types.MapValueMust(types.StringType, map[string]attr.Value{
+		"accept":     types.StringValue("*/*"),
+		"x-agent-id": types.StringValue(testDynamicHeaderValue),
+	})
+	assert.True(t, expected.Equal(model.ServiceEndpoint.HTTPHeaders),
+		"expected %v, got %v", expected, model.ServiceEndpoint.HTTPHeaders)
 }

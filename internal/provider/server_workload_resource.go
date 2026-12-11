@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"terraform-provider-aembit/internal/provider/models"
 	"terraform-provider-aembit/internal/provider/validators"
@@ -28,6 +29,10 @@ var (
 )
 
 const mcpAuthServerTemplate string = "https://%s.mcp.%s/auth"
+
+const httpHeaderValueTypeDynamic = "dynamic"
+
+var httpHeaderTemplateRegex = regexp.MustCompile(`\$\{[^}]+\}`)
 
 // NewServerWorkloadResource is a helper function to simplify the provider implementation.
 func NewServerWorkloadResource() resource.Resource {
@@ -209,7 +214,9 @@ func (r *serverWorkloadResource) Schema(
 						},
 					},
 					"http_headers": schema.MapAttribute{
-						Description: "HTTP Headers are key-value pairs.",
+						Description: "HTTP Headers are key-value pairs. A header value that contains a `${...}` template is a Dynamic header: " +
+							"Aembit Edge resolves the template on each request, for example `${http.request.headers.x-agent-id}`; " +
+							"in Terraform configuration write it as `$${http.request.headers.x-agent-id}`. Any other value is Literal.",
 						ElementType: types.StringType,
 						Optional:    true,
 					},
@@ -542,13 +549,15 @@ func convertServerWorkloadModelToDTO(
 		_ = model.ServiceEndpoint.HTTPHeaders.ElementsAs(ctx, &headersMap, true)
 
 		for key, value := range headersMap {
-			workload.ServiceEndpoint.HTTPHeaders = append(
-				workload.ServiceEndpoint.HTTPHeaders,
-				aembit.KeyValuePair{
-					Key:   key,
-					Value: value,
-				},
-			)
+			header := aembit.ServerWorkloadHTTPHeader{
+				Key:   key,
+				Value: value,
+			}
+			// Literal headers leave ValueType empty, so the request is unchanged and the API defaults it to literal.
+			if httpHeaderTemplateRegex.MatchString(value) {
+				header.ValueType = httpHeaderValueTypeDynamic
+			}
+			workload.ServiceEndpoint.HTTPHeaders = append(workload.ServiceEndpoint.HTTPHeaders, header)
 		}
 	}
 
