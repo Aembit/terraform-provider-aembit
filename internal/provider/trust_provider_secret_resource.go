@@ -388,8 +388,7 @@ func (r *trustProviderSecretResource) ImportState(
 // metadata on an existing SymmetricKey secret without modifying its secret
 // material, type, or parent Trust Provider.
 func isMetadataOnlySymmetricKeyUpdate(
-	plan models.TrustProviderSecretResourceModel,
-	state models.TrustProviderSecretResourceModel,
+	plan, state models.TrustProviderSecretResourceModel,
 ) bool {
 	return plan.Type.ValueString() == "SymmetricKey" &&
 		plan.Type.Equal(state.Type) &&
