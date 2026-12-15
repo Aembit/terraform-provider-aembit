@@ -14,4 +14,6 @@ type TrustProviderSecretResourceModel struct {
 	Type            types.String `tfsdk:"type"`
 	Subject         types.String `tfsdk:"subject"`
 	ExpiresAt       types.String `tfsdk:"expires_at"`
+	// CreatedAt is the UTC timestamp when the Trust Provider Secret was created.
+	CreatedAt types.String `tfsdk:"created_at"`
 }
