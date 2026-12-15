@@ -960,3 +960,128 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 		})
 	}
 }
+
+// TestUnitTrustProviderSecretIsMetadataOnlySymmetricKeyUpdate verifies when Update omits secret material.
+func TestUnitTrustProviderSecretIsMetadataOnlySymmetricKeyUpdate(t *testing.T) {
+	t.Parallel()
+
+	const (
+		existingID      = "11111111-2222-3333-4444-555555555555"
+		trustProviderID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+		otherProviderID = "ffffffff-1111-2222-3333-444444444444"
+	)
+
+	baseModel := func() models.TrustProviderSecretResourceModel {
+		return models.TrustProviderSecretResourceModel{
+			ID:              types.StringValue(existingID),
+			TrustProviderID: types.StringValue(trustProviderID),
+			Secret:          types.StringValue("secret-v1"),
+			Name:            types.StringValue("primary-key"),
+			Type:            types.StringValue("SymmetricKey"),
+			Subject:         types.StringValue(""),
+			ExpiresAt:       types.StringValue(""),
+			CreatedAt:       types.StringValue("2026-04-01T12:34:56Z"),
+		}
+	}
+
+	testCases := []struct {
+		name     string
+		build    func() (plan, state models.TrustProviderSecretResourceModel)
+		expected bool
+	}{
+		{
+			name: "metadata-only SymmetricKey rename returns true",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				plan := baseModel()
+				plan.Name = types.StringValue("renamed-key")
+				return plan, state
+			},
+			expected: true,
+		},
+		{
+			name: "SymmetricKey secret rotation returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				plan := baseModel()
+				plan.Secret = types.StringValue("secret-v2")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "SymmetricKey trust_provider_id change with unchanged secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				plan := baseModel()
+				plan.TrustProviderID = types.StringValue(otherProviderID)
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "type change from Certificate to SymmetricKey with unchanged secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("Certificate")
+				plan := baseModel()
+				plan.Type = types.StringValue("SymmetricKey")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "type change from SymmetricKey to Certificate with unchanged secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				plan := baseModel()
+				plan.Type = types.StringValue("Certificate")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "Certificate update with unchanged secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("Certificate")
+				plan := baseModel()
+				plan.Type = types.StringValue("Certificate")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "null prior state secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Secret = types.StringNull()
+				plan := baseModel()
+				plan.Name = types.StringValue("renamed-key")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "unknown prior state secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Secret = types.StringUnknown()
+				plan := baseModel()
+				plan.Name = types.StringValue("renamed-key")
+				return plan, state
+			},
+			expected: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			plan, state := tc.build()
+			got := isMetadataOnlySymmetricKeyUpdate(plan, state)
+			require.Equal(t, tc.expected, got)
+		})
+	}
+}

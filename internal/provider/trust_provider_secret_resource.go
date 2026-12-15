@@ -312,16 +312,11 @@ func (r *trustProviderSecretResource) Update(
 		return
 	}
 
-	isMetadataOnlySymmetricKeyUpdate := plan.Type.ValueString() == "SymmetricKey" &&
-		!state.Secret.IsNull() &&
-		!state.Secret.IsUnknown() &&
-		plan.Secret.Equal(state.Secret)
-
 	// Generate API request body from plan
 	tpSecret := convertTrustProviderSecretResourceModelToDTO(
 		plan,
 		&externalID,
-		!isMetadataOnlySymmetricKeyUpdate,
+		!isMetadataOnlySymmetricKeyUpdate(plan, state),
 	)
 
 	// Update Trust Provider Secret
@@ -387,6 +382,21 @@ func (r *trustProviderSecretResource) ImportState(
 ) {
 	// Retrieve import externalId and save to id attribute
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// isMetadataOnlySymmetricKeyUpdate reports whether an update changes only
+// metadata on an existing SymmetricKey secret without modifying its secret
+// material, type, or parent Trust Provider.
+func isMetadataOnlySymmetricKeyUpdate(
+	plan models.TrustProviderSecretResourceModel,
+	state models.TrustProviderSecretResourceModel,
+) bool {
+	return plan.Type.ValueString() == "SymmetricKey" &&
+		plan.Type.Equal(state.Type) &&
+		plan.TrustProviderID.Equal(state.TrustProviderID) &&
+		!state.Secret.IsNull() &&
+		!state.Secret.IsUnknown() &&
+		plan.Secret.Equal(state.Secret)
 }
 
 // convertTrustProviderSecretResourceModelToDTO converts a TrustProviderSecretResourceModel to a TrustProviderSecretDTO.
