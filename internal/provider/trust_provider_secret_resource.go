@@ -3,6 +3,8 @@ package provider
 import (
 	"context"
 	"encoding/base64"
+	"strings"
+	"time"
 
 	"terraform-provider-aembit/internal/provider/models"
 	"terraform-provider-aembit/internal/provider/validators"
@@ -19,9 +21,11 @@ import (
 
 // Ensure the implementation satisfies the expected interfaces.
 var (
-	_ resource.Resource                = &trustProviderSecretResource{}
-	_ resource.ResourceWithConfigure   = &trustProviderSecretResource{}
-	_ resource.ResourceWithImportState = &trustProviderSecretResource{}
+	_ resource.Resource                   = &trustProviderSecretResource{}
+	_ resource.ResourceWithConfigure      = &trustProviderSecretResource{}
+	_ resource.ResourceWithImportState    = &trustProviderSecretResource{}
+	_ resource.ResourceWithModifyPlan     = &trustProviderSecretResource{}
+	_ resource.ResourceWithValidateConfig = &trustProviderSecretResource{}
 )
 
 // NewTrustProviderSecret is a helper function to simplify the provider implementation.
@@ -81,8 +85,12 @@ func (r *trustProviderSecretResource) Schema(
 				Sensitive:   true,
 			},
 			"name": schema.StringAttribute{
-				Description: "Thumbprint of the secret.",
+				Description: "Name of the Trust Provider Secret. Optional for `SymmetricKey` secrets (defaults to the server-computed SHA-256 thumbprint when omitted). Computed for `Certificate` secrets and cannot be explicitly set.",
+				Optional:    true,
 				Computed:    true,
+				Validators: []validator.String{
+					validators.NameLengthValidation(),
+				},
 			},
 			"type": schema.StringAttribute{
 				Description: "Type of the Secret. Possible values are: \n" +
@@ -108,8 +116,89 @@ func (r *trustProviderSecretResource) Schema(
 				Description: "Expiration date of the certificate.",
 				Computed:    true,
 			},
+			"created_at": schema.StringAttribute{
+				Description: "UTC timestamp when the Trust Provider Secret was created.",
+				Computed:    true,
+			},
 		},
 	}
+}
+
+// ValidateConfig validates the Trust Provider Secret resource configuration.
+func (r *trustProviderSecretResource) ValidateConfig(
+	ctx context.Context,
+	req resource.ValidateConfigRequest,
+	resp *resource.ValidateConfigResponse,
+) {
+	var config models.TrustProviderSecretResourceModel
+	diags := req.Config.Get(ctx, &config)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if !config.Name.IsNull() && !config.Name.IsUnknown() {
+		name := config.Name.ValueString()
+		if strings.TrimSpace(name) != name {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("name"),
+				"Invalid Secret Name",
+				"The `name` attribute cannot contain leading or trailing whitespace or be whitespace-only.",
+			)
+		}
+
+		if config.Type.IsNull() || (!config.Type.IsUnknown() && config.Type.ValueString() == "Certificate") {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("name"),
+				"Invalid Secret Name Configuration",
+				"The `name` attribute cannot be explicitly set for `Certificate` secrets. It is only configurable when `type` is `SymmetricKey`.",
+			)
+		}
+	}
+}
+
+// ModifyPlan adjusts the planned values of computed attributes during resource updates.
+func (r *trustProviderSecretResource) ModifyPlan(
+	ctx context.Context,
+	req resource.ModifyPlanRequest,
+	resp *resource.ModifyPlanResponse,
+) {
+	// Skip plan modification on destroy or create.
+	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+		return
+	}
+
+	var config, state, plan models.TrustProviderSecretResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	secretChanged := !plan.Secret.Equal(state.Secret)
+	identityUnchanged := plan.Type.Equal(state.Type) &&
+		plan.TrustProviderID.Equal(state.TrustProviderID)
+
+	if config.Name.IsNull() {
+		if secretChanged {
+			plan.Name = types.StringUnknown()
+		} else {
+			plan.Name = state.Name
+		}
+	}
+
+	if !secretChanged &&
+		identityUnchanged &&
+		!state.CreatedAt.IsNull() &&
+		!state.CreatedAt.IsUnknown() &&
+		state.CreatedAt.ValueString() != "" {
+		plan.CreatedAt = state.CreatedAt
+	} else {
+		plan.CreatedAt = types.StringUnknown()
+	}
+
+	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
 }
 
 // Create creates the resource and sets the initial Terraform state.
@@ -127,7 +216,7 @@ func (r *trustProviderSecretResource) Create(
 	}
 
 	// Generate API request body from plan
-	tpSecret := convertTrustProviderSecretResourceModelToDTO(plan, nil)
+	tpSecret := convertTrustProviderSecretResourceModelToDTO(plan, nil, true)
 
 	// Create new Trust Provider Secret
 	trustProviderSecret, err := r.client.UpsertTrustProviderSecret(
@@ -224,7 +313,11 @@ func (r *trustProviderSecretResource) Update(
 	}
 
 	// Generate API request body from plan
-	tpSecret := convertTrustProviderSecretResourceModelToDTO(plan, &externalID)
+	tpSecret := convertTrustProviderSecretResourceModelToDTO(
+		plan,
+		&externalID,
+		!isMetadataOnlySymmetricKeyUpdate(plan, state),
+	)
 
 	// Update Trust Provider Secret
 	trustProviderSecret, err := r.client.UpsertTrustProviderSecret(
@@ -291,18 +384,36 @@ func (r *trustProviderSecretResource) ImportState(
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
+// isMetadataOnlySymmetricKeyUpdate reports whether an update changes only
+// metadata on an existing SymmetricKey secret without modifying its secret
+// material, type, or parent Trust Provider.
+func isMetadataOnlySymmetricKeyUpdate(
+	plan, state models.TrustProviderSecretResourceModel,
+) bool {
+	return plan.Type.ValueString() == "SymmetricKey" &&
+		plan.Type.Equal(state.Type) &&
+		plan.TrustProviderID.Equal(state.TrustProviderID) &&
+		!state.Secret.IsNull() &&
+		!state.Secret.IsUnknown() &&
+		plan.Secret.Equal(state.Secret)
+}
+
+// convertTrustProviderSecretResourceModelToDTO converts a TrustProviderSecretResourceModel to a TrustProviderSecretDTO.
 func convertTrustProviderSecretResourceModelToDTO(
 	model models.TrustProviderSecretResourceModel,
 	externalID *string,
+	includeSecret bool,
 ) aembit.TrustProviderSecretDTO {
 	var tpSecret aembit.TrustProviderSecretDTO
 	tpSecret.Name = model.Name.ValueString()
 	tpSecret.Subject = model.Subject.ValueString()
 	tpSecret.Type = model.Type.ValueString()
 	tpSecret.ExpiresAt = model.ExpiresAt.ValueString()
-	tpSecret.Secret = base64.StdEncoding.EncodeToString(
-		[]byte(model.Secret.ValueString()),
-	)
+	if includeSecret {
+		tpSecret.Secret = base64.StdEncoding.EncodeToString(
+			[]byte(model.Secret.ValueString()),
+		)
+	}
 
 	if externalID != nil {
 		tpSecret.ExternalID = *externalID
@@ -310,6 +421,28 @@ func convertTrustProviderSecretResourceModelToDTO(
 	return tpSecret
 }
 
+// normalizeTrustProviderSecretCreatedAt canonicalizes a Trust Provider Secret created_at
+// timestamp to microsecond-precision UTC RFC3339Nano so POST responses (100ns ticks with Z)
+// and GET responses (PostgreSQL timestamp without time zone in microseconds) match.
+func normalizeTrustProviderSecretCreatedAt(raw string) string {
+	if raw == "" {
+		return ""
+	}
+
+	layouts := []string{
+		time.RFC3339Nano,
+		"2006-01-02T15:04:05.999999999",
+	}
+	for _, layout := range layouts {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+		}
+	}
+
+	return raw
+}
+
+// convertTrustProviderSecretDTOToModel converts a TrustProviderSecretDTO to a TrustProviderSecretResourceModel.
 func convertTrustProviderSecretDTOToModel(
 	dto aembit.TrustProviderSecretDTO,
 	planModel *models.TrustProviderSecretResourceModel,
@@ -320,6 +453,7 @@ func convertTrustProviderSecretDTOToModel(
 	model.Subject = types.StringValue(dto.Subject)
 	model.Type = types.StringValue(dto.Type)
 	model.ExpiresAt = types.StringValue(dto.ExpiresAt)
+	model.CreatedAt = types.StringValue(normalizeTrustProviderSecretCreatedAt(dto.CreatedAt))
 
 	model.Secret = types.StringNull()
 	if planModel != nil {
