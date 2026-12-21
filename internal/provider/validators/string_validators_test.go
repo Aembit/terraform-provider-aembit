@@ -787,6 +787,7 @@ func TestOAuthIssuerURLValidation(t *testing.T) {
 		{name: "ValidHTTPSWithPort", value: types.StringValue("https://auth.example.com:8443/issuer")},
 		{name: "ValidHTTPSWithPortRoot", value: types.StringValue("https://auth.example.com:8443")},
 		{name: "ValidHTTPSWithPath", value: types.StringValue("https://app.pagerduty.com/global/oauth/anonymous")},
+		{name: "ValidHTTPSWithAtInPath", value: types.StringValue("https://issuer.example.com/tenant/@callback")},
 	}
 
 	for _, tc := range validCases {
@@ -818,6 +819,8 @@ func TestOAuthIssuerURLValidation(t *testing.T) {
 		{name: "RootQueryComponent", value: "https://auth.example.com?tenant=abc"},
 		{name: "RootFragmentComponent", value: "https://auth.example.com#section"},
 		{name: "UserInfoComponent", value: "https://user@auth.example.com/oauth2"},
+		{name: "UserInfoWithPassword", value: "https://user:pass@issuer.example.com"},
+		{name: "EmptyUserInfoComponent", value: "https://@issuer.example.com"},
 		{name: "OutOfRangePort", value: "https://auth.example.com:70000/issuer"},
 		{name: "ZeroPort", value: "https://auth.example.com:0/issuer"},
 	}

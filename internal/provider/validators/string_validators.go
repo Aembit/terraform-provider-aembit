@@ -158,7 +158,7 @@ func (v oauthIssuerURLValidator) ValidateString(
 	}
 
 	raw := req.ConfigValue.ValueString()
-	if !OAuthIssuerURLRegex.MatchString(raw) || strings.Contains(raw, "@") {
+	if !OAuthIssuerURLRegex.MatchString(raw) {
 		resp.Diagnostics.AddAttributeError(
 			req.Path,
 			"Invalid Attribute Value Match",
