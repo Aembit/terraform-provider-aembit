@@ -158,38 +158,37 @@ func (v oauthIssuerURLValidator) ValidateString(
 	}
 
 	raw := req.ConfigValue.ValueString()
-	if !OAuthIssuerURLRegex.MatchString(raw) {
+	if !isValidOAuthIssuerURL(raw) {
 		resp.Diagnostics.AddAttributeError(
 			req.Path,
 			"Invalid Attribute Value Match",
 			"Attribute "+req.Path.String()+" must be a valid https url with no query or fragment components, got: "+raw,
 		)
-		return
+	}
+}
+
+// isValidOAuthIssuerURL reports whether raw is a valid OAuth 2.0 Issuer URL with an HTTPS scheme,
+// domain host, optional port in 1..65535, and no userinfo, query, or fragment components.
+func isValidOAuthIssuerURL(raw string) bool {
+	if !OAuthIssuerURLRegex.MatchString(raw) {
+		return false
 	}
 
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil ||
 		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" ||
 		strings.Contains(raw, "#") || strings.Contains(raw, "?") {
-		resp.Diagnostics.AddAttributeError(
-			req.Path,
-			"Invalid Attribute Value Match",
-			"Attribute "+req.Path.String()+" must be a valid https url with no query or fragment components, got: "+raw,
-		)
-		return
+		return false
 	}
 
 	if portStr := parsed.Port(); portStr != "" {
 		port, err := strconv.Atoi(portStr)
 		if err != nil || port < 1 || port > 65535 {
-			resp.Diagnostics.AddAttributeError(
-				req.Path,
-				"Invalid Attribute Value Match",
-				"Attribute "+req.Path.String()+" must be a valid https url with no query or fragment components, got: "+raw,
-			)
-			return
+			return false
 		}
 	}
+
+	return true
 }
 
 // Description returns a plain text description of the validator.
