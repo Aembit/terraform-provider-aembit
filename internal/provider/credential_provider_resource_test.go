@@ -639,6 +639,7 @@ const (
 	testOAuthAuthCodeEmptyCustomParameters = "aembit_credential_provider.oauth_authorization_code_empty_custom_parameters"
 	testOAuthAuthCodeUserAuthUrl           = "oauth_authorization_code.user_authorization_url"
 	testOAuthAuthCodeFinalCallbackUrl      = "oauth_authorization_code.final_callback_url"
+	testOAuthAuthCodeIssuer                = "oauth_authorization_code.issuer"
 )
 
 func TestAccCredentialProviderResource_OAuthAuthorizationCode(t *testing.T) {
@@ -684,6 +685,11 @@ func TestAccCredentialProviderResource_OAuthAuthorizationCode(t *testing.T) {
 						testOAuthAuthCodeFinalCallbackUrl,
 						"https://aembit.io/final-callback",
 					),
+					resource.TestCheckResourceAttr(
+						testOAuthAuthCodeResource,
+						testOAuthAuthCodeIssuer,
+						"https://app.pagerduty.com/global/oauth/anonymous",
+					),
 					// Verify Credential Provider Name
 					resource.TestCheckResourceAttr(
 						testOAuthAuthCodeEmptyCustomParameters,
@@ -698,6 +704,10 @@ func TestAccCredentialProviderResource_OAuthAuthorizationCode(t *testing.T) {
 					resource.TestCheckResourceAttrSet(
 						testOAuthAuthCodeEmptyCustomParameters,
 						testOAuthAuthCodeUserAuthUrl,
+					),
+					resource.TestCheckNoResourceAttr(
+						testOAuthAuthCodeEmptyCustomParameters,
+						testOAuthAuthCodeIssuer,
 					),
 				),
 			},
@@ -723,6 +733,11 @@ func TestAccCredentialProviderResource_OAuthAuthorizationCode(t *testing.T) {
 						testOAuthAuthCodeFinalCallbackUrl,
 						"https://aembit.io/final-callback-updated",
 					),
+					resource.TestCheckResourceAttr(
+						testOAuthAuthCodeResource,
+						testOAuthAuthCodeIssuer,
+						"https://app.pagerduty.com/global/oauth/anonymous-updated",
+					),
 				),
 			},
 			// Delete testing automatically occurs in TestCase
@@ -734,6 +749,7 @@ const (
 	testMcpUserBasedAccessTokenResource              = "aembit_credential_provider.mcp_user_based_access_token"
 	testMcpUserBasedAccessTokenEmptyCustomParameters = "aembit_credential_provider.mcp_user_based_access_token_empty_custom_parameters"
 	testMcpUserBasedAccessTokenRevocationUrl         = "mcp_user_based_access_token.oauth_revocation_url"
+	testMcpUserBasedAccessTokenIssuer                = "mcp_user_based_access_token.issuer"
 )
 
 func TestAccCredentialProviderResource_McpUserBasedAccessToken(t *testing.T) {
@@ -786,6 +802,11 @@ func TestAccCredentialProviderResource_McpUserBasedAccessToken(t *testing.T) {
 						testMcpUserBasedAccessTokenRevocationUrl,
 						"https://aembit.io/revoke",
 					),
+					resource.TestCheckResourceAttr(
+						testMcpUserBasedAccessTokenResource,
+						testMcpUserBasedAccessTokenIssuer,
+						"https://app.pagerduty.com/global/oauth/anonymous",
+					),
 					// Verify Credential Provider Name
 					resource.TestCheckResourceAttr(
 						testMcpUserBasedAccessTokenEmptyCustomParameters,
@@ -806,6 +827,10 @@ func TestAccCredentialProviderResource_McpUserBasedAccessToken(t *testing.T) {
 						testMcpUserBasedAccessTokenEmptyCustomParameters,
 						testMcpUserBasedAccessTokenRevocationUrl,
 						"",
+					),
+					resource.TestCheckNoResourceAttr(
+						testMcpUserBasedAccessTokenEmptyCustomParameters,
+						testMcpUserBasedAccessTokenIssuer,
 					),
 				),
 			},
@@ -829,6 +854,11 @@ func TestAccCredentialProviderResource_McpUserBasedAccessToken(t *testing.T) {
 						testMcpUserBasedAccessTokenResource,
 						testMcpUserBasedAccessTokenRevocationUrl,
 						"https://aembit.io/revoke-updated",
+					),
+					resource.TestCheckResourceAttr(
+						testMcpUserBasedAccessTokenResource,
+						testMcpUserBasedAccessTokenIssuer,
+						"https://app.pagerduty.com/global/oauth/anonymous-updated",
 					),
 				),
 			},

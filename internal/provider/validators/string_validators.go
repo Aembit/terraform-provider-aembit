@@ -2,7 +2,10 @@ package validators
 
 import (
 	"context"
+	"net/url"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -20,6 +23,11 @@ var (
 	UrlSchemeRegex         = regexp.MustCompile(`^http(s)?:\/\/.*$`)
 	SecureURLRegex         = regexp.MustCompile(
 		`^https:\/\/[a-zA-Z0-9\-.]+\.[a-zA-Z]{2,}(\/\S*)?$`,
+	)
+	// OAuthIssuerURLRegex matches HTTPS URLs with a domain host, optional port, optional path,
+	// and no query or fragment components (per RFC 8414 and RFC 9207).
+	OAuthIssuerURLRegex = regexp.MustCompile(
+		`^https:\/\/[a-zA-Z0-9\-.]+\.[a-zA-Z]{2,}(:\d{1,5})?(\/[^?#\s]*)?$`,
 	)
 	HostNameRegex = regexp.MustCompile(
 		`^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)$`,
@@ -112,6 +120,75 @@ var _ validator.String = optionalSecureURLValidator{}
 func OptionalSecureURLValidation() validator.String {
 	return optionalSecureURLValidator{
 		delegate: SecureURLValidation(),
+	}
+}
+
+// oauthIssuerURLValidator validates that a non-null, non-unknown string is a valid OAuth 2.0 Issuer URL
+// (HTTPS scheme, domain host, optional valid port 1-65535, and no userinfo, query, or fragment components).
+// Explicit empty strings are rejected so callers omit the attribute (null) instead.
+type oauthIssuerURLValidator struct{}
+
+// Ensure oauthIssuerURLValidator implements validator.String.
+var _ validator.String = oauthIssuerURLValidator{}
+
+// OAuthIssuerURLValidation validates that a string is a valid OAuth 2.0 Issuer URL
+// (HTTPS scheme with no query or fragment components, per RFC 8414 and RFC 9207).
+func OAuthIssuerURLValidation() validator.String {
+	return oauthIssuerURLValidator{}
+}
+
+// Description returns a plain text description of the validator.
+func (v oauthIssuerURLValidator) Description(_ context.Context) string {
+	return "value must be a valid https url with no query or fragment components"
+}
+
+// MarkdownDescription returns a markdown description of the validator.
+func (v oauthIssuerURLValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+// ValidateString validates that non-empty string values conform to RFC 8414 / RFC 9207 issuer URL rules.
+func (v oauthIssuerURLValidator) ValidateString(
+	_ context.Context,
+	req validator.StringRequest,
+	resp *validator.StringResponse,
+) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+
+	raw := req.ConfigValue.ValueString()
+	if !OAuthIssuerURLRegex.MatchString(raw) || strings.Contains(raw, "@") {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid Attribute Value Match",
+			"Attribute "+req.Path.String()+" must be a valid https url with no query or fragment components, got: "+raw,
+		)
+		return
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil ||
+		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" ||
+		strings.Contains(raw, "#") || strings.Contains(raw, "?") {
+		resp.Diagnostics.AddAttributeError(
+			req.Path,
+			"Invalid Attribute Value Match",
+			"Attribute "+req.Path.String()+" must be a valid https url with no query or fragment components, got: "+raw,
+		)
+		return
+	}
+
+	if portStr := parsed.Port(); portStr != "" {
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			resp.Diagnostics.AddAttributeError(
+				req.Path,
+				"Invalid Attribute Value Match",
+				"Attribute "+req.Path.String()+" must be a valid https url with no query or fragment components, got: "+raw,
+			)
+			return
+		}
 	}
 }
 

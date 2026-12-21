@@ -361,6 +361,13 @@ func (r *credentialProviderResource) Schema(
 						Computed:    true,
 						Default:     stringdefault.StaticString(""),
 					},
+					"issuer": schema.StringAttribute{
+						Description: "Optional canonical OAuth 2.0 Issuer URL used for RFC 9207 callback validation.",
+						Optional:    true,
+						Validators: []validator.String{
+							validators.OAuthIssuerURLValidation(),
+						},
+					},
 					"user_authorization_url": schema.StringAttribute{
 						Description: "3rd Party Authorization URL for User Consent for the OAuth Credential Provider.",
 						Computed:    true,
@@ -491,6 +498,13 @@ func (r *credentialProviderResource) Schema(
 						Default:     stringdefault.StaticString(""),
 						Validators: []validator.String{
 							validators.OptionalSecureURLValidation(),
+						},
+					},
+					"issuer": schema.StringAttribute{
+						Description: "Optional canonical OAuth 2.0 Issuer URL used for RFC 9207 callback validation.",
+						Optional:    true,
+						Validators: []validator.String{
+							validators.OAuthIssuerURLValidation(),
 						},
 					},
 					"client_id": schema.StringAttribute{
@@ -1859,6 +1873,11 @@ func convertOAuthCodeDTOToModel(
 	value.Scopes = types.StringValue(dto.Scope)
 	value.IsPkceRequired = types.BoolValue(dto.IsPkceRequired)
 	value.CallBackUrl = types.StringValue(dto.CallBackUrl)
+	if dto.Issuer == "" {
+		value.Issuer = types.StringNull()
+	} else {
+		value.Issuer = types.StringValue(dto.Issuer)
+	}
 
 	// Get the custom parameters to be injected into the model
 	parameters := make(
@@ -2179,6 +2198,9 @@ func convertToOAuthAuthorizationCodeDTO(
 	credential.AuthorizationUrl = model.OAuthAuthorizationCode.OAuthAuthorizationUrl.ValueString()
 	credential.IntrospectionUrl = model.OAuthAuthorizationCode.OAuthIntrospectionUrl.ValueString()
 	credential.TokenUrl = model.OAuthAuthorizationCode.OAuthTokenUrl.ValueString()
+	if !model.OAuthAuthorizationCode.Issuer.IsNull() && !model.OAuthAuthorizationCode.Issuer.IsUnknown() {
+		credential.Issuer = model.OAuthAuthorizationCode.Issuer.ValueString()
+	}
 	credential.CredentialOAuthAuthorizationCodeV2DTO = aembit.CredentialOAuthAuthorizationCodeV2DTO{
 		OAuthUrl:             model.OAuthAuthorizationCode.OAuthDiscoveryUrl.ValueString(),
 		UserAuthorizationUrl: model.OAuthAuthorizationCode.UserAuthorizationUrl.ValueString(),
@@ -2208,6 +2230,9 @@ func convertToMcpUserBasedAccessTokenDTO(
 	credential.IntrospectionUrl = model.McpUserBasedAccessToken.OAuthIntrospectionUrl.ValueString()
 	credential.RevocationUrl = model.McpUserBasedAccessToken.OAuthRevocationUrl.ValueString()
 	credential.TokenUrl = model.McpUserBasedAccessToken.OAuthTokenUrl.ValueString()
+	if !model.McpUserBasedAccessToken.Issuer.IsNull() && !model.McpUserBasedAccessToken.Issuer.IsUnknown() {
+		credential.Issuer = model.McpUserBasedAccessToken.Issuer.ValueString()
+	}
 	credential.CredentialOAuthAuthorizationCodeV2DTO = aembit.CredentialOAuthAuthorizationCodeV2DTO{
 		IsPkceRequired: model.McpUserBasedAccessToken.IsPkceRequired.ValueBool(),
 		CallBackUrl:    model.McpUserBasedAccessToken.CallBackUrl.ValueString(),

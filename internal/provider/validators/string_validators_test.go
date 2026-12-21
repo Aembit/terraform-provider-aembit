@@ -765,3 +765,77 @@ func TestOptionalSecureURLValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestOAuthIssuerURLValidation(t *testing.T) {
+	t.Parallel()
+
+	v := OAuthIssuerURLValidation()
+	require.NotNil(t, v)
+
+	ctx := context.Background()
+
+	require.Contains(t, v.Description(ctx), "must be a valid https url with no query or fragment components")
+	require.Contains(t, v.MarkdownDescription(ctx), "must be a valid https url with no query or fragment components")
+
+	validCases := []struct {
+		name  string
+		value types.String
+	}{
+		{name: "Null", value: types.StringNull()},
+		{name: "Unknown", value: types.StringUnknown()},
+		{name: "ValidHTTPS", value: types.StringValue("https://example.com")},
+		{name: "ValidHTTPSWithPort", value: types.StringValue("https://auth.example.com:8443/issuer")},
+		{name: "ValidHTTPSWithPortRoot", value: types.StringValue("https://auth.example.com:8443")},
+		{name: "ValidHTTPSWithPath", value: types.StringValue("https://app.pagerduty.com/global/oauth/anonymous")},
+	}
+
+	for _, tc := range validCases {
+		t.Run("Valid_"+tc.name, func(t *testing.T) {
+			req := validator.StringRequest{
+				ConfigValue: tc.value,
+				Path:        path.Root("issuer"),
+			}
+			resp := &validator.StringResponse{
+				Diagnostics: diag.Diagnostics{},
+			}
+			v.ValidateString(ctx, req, resp)
+			require.False(t, resp.Diagnostics.HasError(), "expected %v to be valid, got: %s", tc.value, resp.Diagnostics)
+		})
+	}
+
+	invalidCases := []struct {
+		name  string
+		value string
+	}{
+		{name: "Empty", value: ""},
+		{name: "HTTP", value: "http://example.com/oauth"},
+		{name: "WhitespaceOnly", value: "   "},
+		{name: "MalformedURL", value: "not-a-valid-url"},
+		{name: "LocalhostWithoutTLD", value: "https://localhost/oauth"},
+		{name: "FTPScheme", value: "ftp://example.com/oauth"},
+		{name: "QueryComponent", value: "https://auth.example.com/oauth2?tenant=abc"},
+		{name: "FragmentComponent", value: "https://auth.example.com/oauth2#section"},
+		{name: "RootQueryComponent", value: "https://auth.example.com?tenant=abc"},
+		{name: "RootFragmentComponent", value: "https://auth.example.com#section"},
+		{name: "UserInfoComponent", value: "https://user@auth.example.com/oauth2"},
+		{name: "OutOfRangePort", value: "https://auth.example.com:70000/issuer"},
+		{name: "ZeroPort", value: "https://auth.example.com:0/issuer"},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run("Invalid_"+tc.name, func(t *testing.T) {
+			req := validator.StringRequest{
+				ConfigValue: types.StringValue(tc.value),
+				Path:        path.Root("issuer"),
+			}
+			resp := &validator.StringResponse{
+				Diagnostics: diag.Diagnostics{},
+			}
+			v.ValidateString(ctx, req, resp)
+			require.True(t, resp.Diagnostics.HasError(), "expected %q to fail validation", tc.value)
+			errs := resp.Diagnostics.Errors()
+			require.Len(t, errs, 1, "expected exactly 1 error diagnostic for %q", tc.value)
+			require.Contains(t, errs[0].Detail(), "must be a valid https url with no query or fragment components")
+		})
+	}
+}
