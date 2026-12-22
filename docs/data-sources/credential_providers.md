@@ -240,7 +240,7 @@ Read-Only:
 - `client_secret` (String, Sensitive)
 - `custom_parameters` (Attributes Set) (see [below for nested schema](#nestedatt--credential_providers--mcp_user_based_access_token--custom_parameters))
 - `is_pkce_required` (Boolean)
-- `issuer` (String) Canonical OAuth 2.0 Issuer URL used for RFC 9207 callback validation.
+- `issuer` (String) OAuth 2.0 issuer URL expected in callback iss validation (RFC 9207).
 - `mcp_server_url` (String)
 - `oauth_authorization_url` (String)
 - `oauth_introspection_url` (String)
@@ -275,7 +275,7 @@ Read-Only:
 - `custom_parameters` (Attributes Set) (see [below for nested schema](#nestedatt--credential_providers--oauth_authorization_code--custom_parameters))
 - `final_callback_url` (String)
 - `is_pkce_required` (Boolean)
-- `issuer` (String) Canonical OAuth 2.0 Issuer URL used for RFC 9207 callback validation.
+- `issuer` (String) OAuth 2.0 issuer URL expected in callback iss validation (RFC 9207).
 - `lifetime_expiration` (String) ISO 8601 formatted Lifetime Expiration of the OAuth Authorization Code credentials requested by the Credential Provider. This expiration timer begins when the user successfully completes an authorization of the Credential Provider and will be set to the authorization time plus the Credential Provider Lifetime value at that moment.
 - `oauth_authorization_url` (String)
 - `oauth_discovery_url` (String)

@@ -269,7 +269,7 @@ func (d *credentialProvidersDataSource) Schema(
 									Computed: true,
 								},
 								"issuer": schema.StringAttribute{
-									Description: "Canonical OAuth 2.0 Issuer URL used for RFC 9207 callback validation.",
+									Description: "OAuth 2.0 issuer URL expected in callback iss validation (RFC 9207).",
 									Computed:    true,
 								},
 								"user_authorization_url": schema.StringAttribute{
@@ -342,7 +342,7 @@ func (d *credentialProvidersDataSource) Schema(
 									Computed: true,
 								},
 								"issuer": schema.StringAttribute{
-									Description: "Canonical OAuth 2.0 Issuer URL used for RFC 9207 callback validation.",
+									Description: "OAuth 2.0 issuer URL expected in callback iss validation (RFC 9207).",
 									Computed:    true,
 								},
 								"client_id": schema.StringAttribute{

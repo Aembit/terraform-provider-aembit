@@ -362,7 +362,7 @@ func (r *credentialProviderResource) Schema(
 						Default:     stringdefault.StaticString(""),
 					},
 					"issuer": schema.StringAttribute{
-						Description: "Optional canonical OAuth 2.0 Issuer URL used for RFC 9207 callback validation.",
+						Description: "Optional OAuth 2.0 issuer URL expected in callback iss validation (RFC 9207).",
 						Optional:    true,
 						Validators: []validator.String{
 							validators.OAuthIssuerURLValidation(),
@@ -501,7 +501,7 @@ func (r *credentialProviderResource) Schema(
 						},
 					},
 					"issuer": schema.StringAttribute{
-						Description: "Optional canonical OAuth 2.0 Issuer URL used for RFC 9207 callback validation.",
+						Description: "Optional OAuth 2.0 issuer URL expected in callback iss validation (RFC 9207).",
 						Optional:    true,
 						Validators: []validator.String{
 							validators.OAuthIssuerURLValidation(),
