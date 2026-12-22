@@ -21,8 +21,13 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// errInvalidClientWorkloadIdentitiesConfig is the summary message for workload identity validation errors.
-const errInvalidClientWorkloadIdentitiesConfig = "Invalid client workload identities configuration"
+const (
+	// errInvalidClientWorkloadIdentitiesConfig is the summary message for workload identity validation errors.
+	errInvalidClientWorkloadIdentitiesConfig = "Invalid client workload identities configuration"
+
+	// mcpNonMixedIdentityDescription is the schema description note for MCP client workload identity types.
+	mcpNonMixedIdentityDescription = "When configured, it cannot be mixed with non-MCP client workload identity types.\n"
+)
 
 // Ensure the implementation satisfies the expected interfaces.
 var (
@@ -115,7 +120,7 @@ func (r *clientWorkloadResource) Schema(
 							Description: "Client identity type. Possible values are: \n" +
 								"\t* `aembitClientId`\n" +
 								"\t* `cimdClientId`\n\t\t" +
-								"When configured, it cannot be mixed with non-MCP client workload identity types.\n" +
+								mcpNonMixedIdentityDescription +
 								"\t* `awsAccountId`\n" +
 								"\t* `awsEc2InstanceId`\n" +
 								//"\t* `awsEcsServiceName`\n" +	// Hiding for now
@@ -138,9 +143,9 @@ func (r *clientWorkloadResource) Schema(
 								"\t* `k8sServiceAccountName`\n" +
 								"\t* `k8sServiceAccountUID`\n" +
 								"\t* `oauthClientId`\n\t\t" +
-								"When configured, it cannot be mixed with non-MCP client workload identity types.\n" +
+								mcpNonMixedIdentityDescription +
 								"\t* `oauthRedirectUri`\n\t\t" +
-								"When configured, it cannot be mixed with non-MCP client workload identity types.\n" +
+								mcpNonMixedIdentityDescription +
 								"\t* `oauthScope`\n" +
 								"\t* `oidcIdToken`\n" +
 								"\t* `oidcIdTokenAudience`\n" +
