@@ -143,6 +143,7 @@ func TestAccMcpUserBasedAccessTokenCredentialProvidersDataSource(t *testing.T) {
 						}
 
 						const expectedRevocationUrl = "https://aembit.io/revoke"
+						const expectedIssuer = "https://app.pagerduty.com/global/oauth/anonymous"
 						for i := 0; i < count; i++ {
 							if ms.Primary.Attributes[fmt.Sprintf("credential_providers.%d.name", i)] == endName {
 								actual := ms.Primary.Attributes[fmt.Sprintf(
@@ -154,6 +155,17 @@ func TestAccMcpUserBasedAccessTokenCredentialProvidersDataSource(t *testing.T) {
 										"expected oauth_revocation_url %q, got %q",
 										expectedRevocationUrl,
 										actual,
+									)
+								}
+								actualIssuer := ms.Primary.Attributes[fmt.Sprintf(
+									"credential_providers.%d.mcp_user_based_access_token.issuer",
+									i,
+								)]
+								if actualIssuer != expectedIssuer {
+									return fmt.Errorf(
+										"expected issuer %q, got %q",
+										expectedIssuer,
+										actualIssuer,
 									)
 								}
 								return nil
