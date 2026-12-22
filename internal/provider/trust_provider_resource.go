@@ -940,6 +940,18 @@ func (r *trustProviderResource) Schema(
 				Description: "Certificate Signed Attestation type Trust Provider configuration.",
 				Optional:    true,
 			},
+			"oauth_private_client": schema.SingleNestedAttribute{
+				Description: "OAuth Private Client type Trust Provider configuration.",
+				Optional:    true,
+				Attributes: map[string]schema.Attribute{
+					"zero_ui_enabled": schema.BoolAttribute{
+						Description: "Enables Zero-UI mode so Aembit does not display an Aembit UI for errors.",
+						Optional:    true,
+						Computed:    true,
+						Default:     booldefault.StaticBool(false),
+					},
+				},
+			},
 		},
 	}
 }
@@ -970,6 +982,7 @@ func (r *trustProviderResource) ConfigValidators(_ context.Context) []resource.C
 			path.MatchRoot("oidc_id_token"),
 			path.MatchRoot("aws_alb_jwt"),
 			path.MatchRoot("certificate_signed_attestation"),
+			path.MatchRoot("oauth_private_client"),
 		),
 		// Ensure we don't have conflicting single and multiple match rule configurations (Azure Metadata)
 		resourcevalidator.Conflicting(
@@ -1446,6 +1459,11 @@ func convertTrustProviderModelToDTO(
 	}
 	if model.CertificateSignedAttestation != nil {
 		trust.Provider = "CertificateSignedAttestation"
+	}
+	if model.OAuthPrivateClient != nil {
+		trust.Provider = "OAuthPrivateClient"
+		trust.ZeroUiEnabled = model.OAuthPrivateClient.ZeroUiEnabled.ValueBool()
+		trust.MatchRules = make([]aembit.TrustProviderMatchRuleDTO, 0)
 	}
 
 	trust.Tags = collectAllTagsDto(ctx, defaultTags, model.Tags)
@@ -2230,6 +2248,10 @@ func convertTrustProviderDTOToModel(
 		model.TerraformWorkspace = convertTerraformDTOToModel(dto)
 	case "CertificateSignedAttestation":
 		model.CertificateSignedAttestation = &models.TrustProviderCertificateSignedAttestationModel{}
+	case "OAuthPrivateClient":
+		model.OAuthPrivateClient = &models.TrustProviderOAuthPrivateClientModel{
+			ZeroUiEnabled: types.BoolValue(dto.ZeroUiEnabled),
+		}
 	}
 
 	stackDomainLower := strings.ToLower(stackDomain)
@@ -2257,6 +2279,8 @@ func convertTrustProviderDTOToModel(
 			model.ClientID = types.StringValue(fmt.Sprintf("aembit:%s:%s:identity:aws_alb_jwt:%s", stack, tenant, dto.ExternalID))
 		case "TerraformIdentityToken":
 			model.ClientID = types.StringValue(fmt.Sprintf("aembit:%s:%s:identity:terraform_idtoken:%s", stack, tenant, dto.ExternalID))
+		case "OAuthPrivateClient":
+			model.ClientID = types.StringValue(fmt.Sprintf("aembit:%s:%s:identity:oauth_private_client:%s", stack, tenant, dto.ExternalID))
 		}
 	}
 

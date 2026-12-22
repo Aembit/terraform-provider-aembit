@@ -629,6 +629,16 @@ func (d *trustProvidersDataSource) Schema(
 							Description: "Certificate Signed Attestation type Trust Provider configuration.",
 							Optional:    true,
 						},
+						"oauth_private_client": schema.SingleNestedAttribute{
+							Description: "OAuth Private Client type Trust Provider configuration.",
+							Computed:    true,
+							Attributes: map[string]schema.Attribute{
+								"zero_ui_enabled": schema.BoolAttribute{
+									Description: "Indicates whether Zero-UI mode is enabled so Aembit does not display an Aembit UI for errors.",
+									Computed:    true,
+								},
+							},
+						},
 					},
 				},
 			},

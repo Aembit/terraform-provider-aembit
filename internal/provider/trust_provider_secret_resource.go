@@ -80,12 +80,12 @@ func (r *trustProviderSecretResource) Schema(
 				},
 			},
 			"secret": schema.StringAttribute{
-				Description: "PEM Certificate or Symmetric Key to be used for Signature verification.",
+				Description: "Secret material for the Trust Provider Secret: PEM Certificate or Symmetric Key for signature verification, or raw client secret value for `ClientSecret` secrets.",
 				Required:    true,
 				Sensitive:   true,
 			},
 			"name": schema.StringAttribute{
-				Description: "Name of the Trust Provider Secret. Optional for `SymmetricKey` secrets (defaults to the server-computed SHA-256 thumbprint when omitted). Computed for `Certificate` secrets and cannot be explicitly set.",
+				Description: "Name of the Trust Provider Secret. Required for `ClientSecret` secrets. Optional for `SymmetricKey` secrets (defaults to the server-computed SHA-256 thumbprint when omitted). Computed for `Certificate` secrets and cannot be explicitly set.",
 				Optional:    true,
 				Computed:    true,
 				Validators: []validator.String{
@@ -95,7 +95,8 @@ func (r *trustProviderSecretResource) Schema(
 			"type": schema.StringAttribute{
 				Description: "Type of the Secret. Possible values are: \n" +
 					"\t* `Certificate (Default)`\n" +
-					"\t* `SymmetricKey`\n",
+					"\t* `SymmetricKey`\n" +
+					"\t* `ClientSecret`\n",
 				Optional: true,
 				Computed: true,
 				Default: stringdefault.StaticString(
@@ -105,6 +106,7 @@ func (r *trustProviderSecretResource) Schema(
 					stringvalidator.OneOf([]string{
 						"Certificate",
 						"SymmetricKey",
+						"ClientSecret",
 					}...),
 				},
 			},
@@ -113,7 +115,8 @@ func (r *trustProviderSecretResource) Schema(
 				Computed:    true,
 			},
 			"expires_at": schema.StringAttribute{
-				Description: "Expiration date of the certificate.",
+				Description: "UTC expiration timestamp of the Trust Provider Secret in canonical RFC 3339 format (for example, `2026-12-31T23:59:59Z`). Optional for `ClientSecret` secrets (omit to configure no expiration). Computed for `Certificate` and `SymmetricKey` secrets and cannot be explicitly set.",
+				Optional:    true,
 				Computed:    true,
 			},
 			"created_at": schema.StringAttribute{
@@ -122,6 +125,22 @@ func (r *trustProviderSecretResource) Schema(
 			},
 		},
 	}
+}
+
+// isCanonicalTrustProviderSecretTimestamp reports whether val is a canonical UTC RFC 3339
+// timestamp with up to microsecond precision and no trailing fractional zeros.
+func isCanonicalTrustProviderSecretTimestamp(val string) bool {
+	parsed, err := time.Parse(time.RFC3339Nano, val)
+	if err != nil {
+		return false
+	}
+
+	_, offset := parsed.Zone()
+	if offset != 0 {
+		return false
+	}
+
+	return parsed.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano) == val
 }
 
 // ValidateConfig validates the Trust Provider Secret resource configuration.
@@ -137,22 +156,52 @@ func (r *trustProviderSecretResource) ValidateConfig(
 		return
 	}
 
+	effectiveTypeKnown := !config.Type.IsUnknown()
+	effectiveType := "Certificate"
+	if effectiveTypeKnown && !config.Type.IsNull() {
+		effectiveType = config.Type.ValueString()
+	}
+
 	if !config.Name.IsNull() && !config.Name.IsUnknown() {
 		name := config.Name.ValueString()
-		if strings.TrimSpace(name) != name {
+		if strings.TrimSpace(name) != name || strings.TrimSpace(name) == "" {
 			resp.Diagnostics.AddAttributeError(
 				path.Root("name"),
 				"Invalid Secret Name",
-				"The `name` attribute cannot contain leading or trailing whitespace or be whitespace-only.",
+				"The `name` attribute cannot be empty, whitespace-only, or contain leading or trailing whitespace.",
 			)
 		}
 
-		if config.Type.IsNull() || (!config.Type.IsUnknown() && config.Type.ValueString() == "Certificate") {
+		if effectiveTypeKnown && effectiveType == "Certificate" {
 			resp.Diagnostics.AddAttributeError(
 				path.Root("name"),
 				"Invalid Secret Name Configuration",
-				"The `name` attribute cannot be explicitly set for `Certificate` secrets. It is only configurable when `type` is `SymmetricKey`.",
+				"The `name` attribute cannot be explicitly set for `Certificate` secrets. It is only configurable when `type` is `SymmetricKey` or `ClientSecret`.",
 			)
+		}
+	} else if config.Name.IsNull() && effectiveTypeKnown && effectiveType == "ClientSecret" {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("name"),
+			"Missing Required Secret Name",
+			"The `name` attribute is required when `type` is `ClientSecret`.",
+		)
+	}
+
+	if !config.ExpiresAt.IsNull() && !config.ExpiresAt.IsUnknown() {
+		if effectiveTypeKnown && (effectiveType == "Certificate" || effectiveType == "SymmetricKey") {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("expires_at"),
+				"Invalid Secret Expiration Configuration",
+				"The `expires_at` attribute is only configurable when `type` is `ClientSecret`.",
+			)
+		} else if !effectiveTypeKnown || effectiveType == "ClientSecret" {
+			if !isCanonicalTrustProviderSecretTimestamp(config.ExpiresAt.ValueString()) {
+				resp.Diagnostics.AddAttributeError(
+					path.Root("expires_at"),
+					"Invalid Secret Expiration Timestamp",
+					"The `expires_at` attribute must be a canonical UTC RFC 3339 timestamp with up to microsecond precision and no trailing fractional zeros (for example, `2026-12-31T23:59:59Z` or `2026-12-31T23:59:59.123456Z`). Omit `expires_at` or set it to `null` to configure no expiration.",
+				)
+			}
 		}
 	}
 }
@@ -196,6 +245,16 @@ func (r *trustProviderSecretResource) ModifyPlan(
 		plan.CreatedAt = state.CreatedAt
 	} else {
 		plan.CreatedAt = types.StringUnknown()
+	}
+
+	if config.ExpiresAt.IsNull() {
+		if !plan.Type.IsUnknown() && plan.Type.ValueString() == "ClientSecret" {
+			plan.ExpiresAt = types.StringValue("")
+		} else if secretChanged || !identityUnchanged {
+			plan.ExpiresAt = types.StringUnknown()
+		} else {
+			plan.ExpiresAt = state.ExpiresAt
+		}
 	}
 
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
@@ -316,7 +375,7 @@ func (r *trustProviderSecretResource) Update(
 	tpSecret := convertTrustProviderSecretResourceModelToDTO(
 		plan,
 		&externalID,
-		!isMetadataOnlySymmetricKeyUpdate(plan, state),
+		!isMetadataOnlySecretUpdate(plan, state),
 	)
 
 	// Update Trust Provider Secret
@@ -384,13 +443,14 @@ func (r *trustProviderSecretResource) ImportState(
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-// isMetadataOnlySymmetricKeyUpdate reports whether an update changes only
-// metadata on an existing SymmetricKey secret without modifying its secret
-// material, type, or parent Trust Provider.
-func isMetadataOnlySymmetricKeyUpdate(
+// isMetadataOnlySecretUpdate reports whether an update changes only
+// metadata on an existing SymmetricKey or ClientSecret secret without
+// modifying its secret material, type, or parent Trust Provider.
+func isMetadataOnlySecretUpdate(
 	plan, state models.TrustProviderSecretResourceModel,
 ) bool {
-	return plan.Type.ValueString() == "SymmetricKey" &&
+	secretType := plan.Type.ValueString()
+	return (secretType == "SymmetricKey" || secretType == "ClientSecret") &&
 		plan.Type.Equal(state.Type) &&
 		plan.TrustProviderID.Equal(state.TrustProviderID) &&
 		!state.Secret.IsNull() &&
@@ -408,11 +468,17 @@ func convertTrustProviderSecretResourceModelToDTO(
 	tpSecret.Name = model.Name.ValueString()
 	tpSecret.Subject = model.Subject.ValueString()
 	tpSecret.Type = model.Type.ValueString()
-	tpSecret.ExpiresAt = model.ExpiresAt.ValueString()
+	if !model.ExpiresAt.IsNull() && !model.ExpiresAt.IsUnknown() {
+		tpSecret.ExpiresAt = model.ExpiresAt.ValueString()
+	}
 	if includeSecret {
-		tpSecret.Secret = base64.StdEncoding.EncodeToString(
-			[]byte(model.Secret.ValueString()),
-		)
+		if model.Type.ValueString() == "ClientSecret" {
+			tpSecret.Secret = model.Secret.ValueString()
+		} else {
+			tpSecret.Secret = base64.StdEncoding.EncodeToString(
+				[]byte(model.Secret.ValueString()),
+			)
+		}
 	}
 
 	if externalID != nil {
@@ -421,10 +487,10 @@ func convertTrustProviderSecretResourceModelToDTO(
 	return tpSecret
 }
 
-// normalizeTrustProviderSecretCreatedAt canonicalizes a Trust Provider Secret created_at
-// timestamp to microsecond-precision UTC RFC3339Nano so POST responses (100ns ticks with Z)
+// normalizeTrustProviderSecretTimestamp canonicalizes a Trust Provider Secret timestamp
+// to microsecond-precision UTC RFC3339Nano so POST responses (100ns ticks with Z)
 // and GET responses (PostgreSQL timestamp without time zone in microseconds) match.
-func normalizeTrustProviderSecretCreatedAt(raw string) string {
+func normalizeTrustProviderSecretTimestamp(raw string) string {
 	if raw == "" {
 		return ""
 	}
@@ -452,8 +518,8 @@ func convertTrustProviderSecretDTOToModel(
 	model.Name = types.StringValue(dto.Name)
 	model.Subject = types.StringValue(dto.Subject)
 	model.Type = types.StringValue(dto.Type)
-	model.ExpiresAt = types.StringValue(dto.ExpiresAt)
-	model.CreatedAt = types.StringValue(normalizeTrustProviderSecretCreatedAt(dto.CreatedAt))
+	model.ExpiresAt = types.StringValue(normalizeTrustProviderSecretTimestamp(dto.ExpiresAt))
+	model.CreatedAt = types.StringValue(normalizeTrustProviderSecretTimestamp(dto.CreatedAt))
 
 	model.Secret = types.StringNull()
 	if planModel != nil {

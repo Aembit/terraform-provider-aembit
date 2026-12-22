@@ -37,6 +37,30 @@ resource "aembit_client_workload" "test" {
     ]
     sso_identity_providers = [aembit_identity_provider.primary.id]
 }
+
+resource "aembit_trust_provider" "oauth_private_client" {
+    name = "OAuth Private Client Trust Provider"
+    is_active = true
+    oauth_private_client = {}
+}
+
+resource "aembit_client_workload" "oauth_private_client" {
+    name = "OAuth Private Client Workload"
+    description = "Client Workload using an OAuth Private Client Trust Provider"
+    is_active = true
+    enforce_sso = true
+    identities = [
+        {
+            type = "oauthClientId"
+            value = aembit_trust_provider.oauth_private_client.client_id
+        },
+        {
+            type = "oauthRedirectUri"
+            value = "https://app.example.com/callback"
+        }
+    ]
+    sso_identity_providers = [aembit_identity_provider.primary.id]
+}
 ```
 
 {{ .SchemaMarkdown }}
