@@ -7,29 +7,36 @@ import (
 	"regexp"
 	"testing"
 
+	"terraform-provider-aembit/internal/provider/validators"
+
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/statecheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
 const (
-	trustProviderPathRole          = "aembit_trust_provider.aws_role"
-	trustProviderPathAzure         = "aembit_trust_provider.azure"
-	trustProviderGitLab1           = "aembit_trust_provider.gitlab1"
-	trustProviderGitLab2           = "aembit_trust_provider.gitlab2"
-	trustProviderGitLabMixed       = "aembit_trust_provider.gitlab_mixed"
-	gitLabOidcClientID             = "gitlab_job.oidc_client_id"
-	gitLabIdentityArnMatch         = ":identity:gitlab_idtoken:"
-	githubIdentityArnMatch         = ":identity:github_idtoken:"
-	oidcIdentityArnMatch           = ":identity:oidc_id_token:"
-	gcpIdentityArnMatch            = ":identity:gcp_idtoken:"
-	kubernetesIdentityArnMatch     = ":identity:kubernetes_idtoken:"
-	terraformIdentityArnMatch      = ":identity:terraform_idtoken:"
-	trustProviderAwsPath           = "aembit_trust_provider.aws"
-	trustProviderGcp               = "aembit_trust_provider.gcp"
-	trustProviderGitHub            = "aembit_trust_provider.github"
-	trustProviderKerberos          = "aembit_trust_provider.kerberos"
-	trustProviderTerraformResource = "aembit_trust_provider.terraform"
+	trustProviderPathRole              = "aembit_trust_provider.aws_role"
+	trustProviderPathAzure             = "aembit_trust_provider.azure"
+	trustProviderGitLab1               = "aembit_trust_provider.gitlab1"
+	trustProviderGitLab2               = "aembit_trust_provider.gitlab2"
+	trustProviderGitLabMixed           = "aembit_trust_provider.gitlab_mixed"
+	gitLabOidcClientID                 = "gitlab_job.oidc_client_id"
+	gitLabIdentityArnMatch             = ":identity:gitlab_idtoken:"
+	githubIdentityArnMatch             = ":identity:github_idtoken:"
+	oidcIdentityArnMatch               = ":identity:oidc_id_token:"
+	gcpIdentityArnMatch                = ":identity:gcp_idtoken:"
+	kubernetesIdentityArnMatch         = ":identity:kubernetes_idtoken:"
+	terraformIdentityArnMatch          = ":identity:terraform_idtoken:"
+	oauthPrivateClientIdentityArnMatch = ":identity:oauth_private_client:"
+	trustProviderAwsPath               = "aembit_trust_provider.aws"
+	trustProviderGcp                   = "aembit_trust_provider.gcp"
+	trustProviderGitHub                = "aembit_trust_provider.github"
+	trustProviderKerberos              = "aembit_trust_provider.kerberos"
+	trustProviderTerraformResource     = "aembit_trust_provider.terraform"
 )
 
 func testDeleteTrustProvider(resourceName string) resource.TestCheckFunc {
@@ -1205,6 +1212,173 @@ func TestAccTrustProviderResource_GcpIapJwt(t *testing.T) {
 				),
 			},
 			// Delete testing automatically occurs in TestCase
+		},
+	})
+}
+
+// TestAccTrustProviderResource_OAuthPrivateClient verifies lifecycle, import, client_id ARN format,
+// and in-place zero_ui_enabled updates with zero drift for OAuthPrivateClient trust providers.
+func TestAccTrustProviderResource_OAuthPrivateClient(t *testing.T) {
+	t.Parallel()
+	createFile, err := os.ReadFile(
+		"../../tests/trust/oauth-private-client/TestAccTrustProviderResource.tf",
+	)
+	if err != nil {
+		t.Fatalf("failed to read OAuth Private Client test config: %v", err)
+	}
+	modifyFile, err := os.ReadFile(
+		"../../tests/trust/oauth-private-client/TestAccTrustProviderResource.tfmod",
+	)
+	if err != nil {
+		t.Fatalf("failed to read OAuth Private Client modified test config: %v", err)
+	}
+	disableZeroUiFile, err := os.ReadFile(
+		"../../tests/trust/oauth-private-client/TestAccTrustProviderResourceZeroUiDisabled.tfmod",
+	)
+	if err != nil {
+		t.Fatalf("failed to read OAuth Private Client Zero-UI disabled test config: %v", err)
+	}
+
+	const trustProviderOAuthPrivateClient = "aembit_trust_provider.oauth_private_client"
+
+	sameID := statecheck.CompareValue(compare.ValuesSame())
+	sameClientID := statecheck.CompareValue(compare.ValuesSame())
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			// Create and Read testing with default oauth_private_client = {}.
+			{
+				Config: string(createFile),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						trustProviderOAuthPrivateClient,
+						"name",
+						"TF Acceptance OAuth Private Client",
+					),
+					resource.TestCheckResourceAttrSet(trustProviderOAuthPrivateClient, "id"),
+					resource.TestCheckResourceAttr(
+						trustProviderOAuthPrivateClient,
+						"oauth_private_client.zero_ui_enabled",
+						"false",
+					),
+					resource.TestMatchResourceAttr(
+						trustProviderOAuthPrivateClient,
+						"client_id",
+						validators.OAuthClientIdArnRegex,
+					),
+					checkValidClientID(
+						trustProviderOAuthPrivateClient,
+						"client_id",
+						oauthPrivateClientIdentityArnMatch,
+					),
+				),
+				ConfigStateChecks: []statecheck.StateCheck{
+					sameID.AddStateValue(trustProviderOAuthPrivateClient, tfjsonpath.New("id")),
+					sameClientID.AddStateValue(
+						trustProviderOAuthPrivateClient,
+						tfjsonpath.New("client_id"),
+					),
+				},
+			},
+			// ImportState testing.
+			{
+				ResourceName:      trustProviderOAuthPrivateClient,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			// Update zero_ui_enabled = true in place without recreation.
+			{
+				Config: string(modifyFile),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							trustProviderOAuthPrivateClient,
+							plancheck.ResourceActionUpdate,
+						),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						trustProviderOAuthPrivateClient,
+						"name",
+						"TF Acceptance OAuth Private Client - Modified",
+					),
+					resource.TestCheckResourceAttrSet(trustProviderOAuthPrivateClient, "id"),
+					resource.TestCheckResourceAttr(
+						trustProviderOAuthPrivateClient,
+						"oauth_private_client.zero_ui_enabled",
+						"true",
+					),
+					resource.TestMatchResourceAttr(
+						trustProviderOAuthPrivateClient,
+						"client_id",
+						validators.OAuthClientIdArnRegex,
+					),
+				),
+				ConfigStateChecks: []statecheck.StateCheck{
+					sameID.AddStateValue(trustProviderOAuthPrivateClient, tfjsonpath.New("id")),
+					sameClientID.AddStateValue(
+						trustProviderOAuthPrivateClient,
+						tfjsonpath.New("client_id"),
+					),
+				},
+			},
+			// Update zero_ui_enabled back to false in place without recreation.
+			{
+				Config: string(disableZeroUiFile),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							trustProviderOAuthPrivateClient,
+							plancheck.ResourceActionUpdate,
+						),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						trustProviderOAuthPrivateClient,
+						"name",
+						"TF Acceptance OAuth Private Client - Modified",
+					),
+					resource.TestCheckResourceAttrSet(trustProviderOAuthPrivateClient, "id"),
+					resource.TestCheckResourceAttr(
+						trustProviderOAuthPrivateClient,
+						"oauth_private_client.zero_ui_enabled",
+						"false",
+					),
+					resource.TestMatchResourceAttr(
+						trustProviderOAuthPrivateClient,
+						"client_id",
+						validators.OAuthClientIdArnRegex,
+					),
+				),
+				ConfigStateChecks: []statecheck.StateCheck{
+					sameID.AddStateValue(trustProviderOAuthPrivateClient, tfjsonpath.New("id")),
+					sameClientID.AddStateValue(
+						trustProviderOAuthPrivateClient,
+						tfjsonpath.New("client_id"),
+					),
+				},
+			},
+			// Verify zero plan drift on re-plan.
+			{
+				Config:             string(disableZeroUiFile),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
+			},
+			// Delete testing automatically occurs in TestCase.
 		},
 	})
 }

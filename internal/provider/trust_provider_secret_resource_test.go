@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/compare"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -25,10 +26,20 @@ const (
 	trustProviderSecretSymmetricKeyPath1 = "aembit_trust_provider_secret.symmetric_key_secret1"
 	// trustProviderSecretSymmetricKeyPath2 is the Terraform resource address for the unnamed symmetric key test fixture.
 	trustProviderSecretSymmetricKeyPath2 = "aembit_trust_provider_secret.symmetric_key_secret2"
+	// trustProviderSecretClientSecretPath1 is the Terraform resource address for the primary client secret test fixture.
+	trustProviderSecretClientSecretPath1 = "aembit_trust_provider_secret.client_secret1"
+	// trustProviderSecretClientSecretPath2 is the Terraform resource address for the secondary client secret test fixture.
+	trustProviderSecretClientSecretPath2 = "aembit_trust_provider_secret.client_secret2"
 	// symmetricKeyInitialName is the initial custom name configured for the named symmetric key fixture.
 	symmetricKeyInitialName = "primary-symmetric-key"
 	// symmetricKeyRenamedName is the updated custom name configured when renaming the symmetric key in place.
 	symmetricKeyRenamedName = "primary-symmetric-key-renamed"
+	// clientSecretInitialName is the initial name configured for the primary client secret fixture.
+	clientSecretInitialName = "primary-client-secret"
+	// clientSecretRenamedName is the updated name configured when renaming the primary client secret in place.
+	clientSecretRenamedName = "primary-client-secret-renamed"
+	// clientSecretSecondaryName is the name configured for the secondary client secret fixture without expiration.
+	clientSecretSecondaryName = "secondary-client-secret"
 )
 
 // readTrustProviderSecretFixture reads a Terraform acceptance test fixture file and fails the test on error.
@@ -415,6 +426,377 @@ func TestAccTrustProviderSecretResource_SymmetricKey(t *testing.T) {
 					differNameOnUnnamedRotate.AddStateValue(
 						trustProviderSecretSymmetricKeyPath2,
 						tfjsonpath.New("name"),
+					),
+				},
+			},
+			// Delete testing automatically occurs in TestCase.
+		},
+	})
+}
+
+// generateRandomClientSecret generates a random 32-byte URL-safe raw secret string for ClientSecret acceptance tests.
+func generateRandomClientSecret(t *testing.T) string {
+	t.Helper()
+
+	raw := make([]byte, 32)
+	_, err := rand.Read(raw)
+	require.NoError(t, err)
+
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// TestAccTrustProviderSecretResource_ClientSecret verifies ClientSecret lifecycle with and without expiration,
+// zero-drift re-planning, import, metadata-only rename and expiration updates preserving created_at,
+// clearing expires_at in place, and in-place secret rotation preserving id and created_at.
+func TestAccTrustProviderSecretResource_ClientSecret(t *testing.T) {
+	t.Parallel()
+	createTemplate := readTrustProviderSecretFixture(
+		t,
+		"../../tests/trust_provider_secret/client_secret/TestAccTrustProviderSecretResource.tf",
+	)
+	updateTemplate := readTrustProviderSecretFixture(
+		t,
+		"../../tests/trust_provider_secret/client_secret/TestAccTrustProviderSecretResource.tfmod",
+	)
+	clearExpiryTemplate := readTrustProviderSecretFixture(
+		t,
+		"../../tests/trust_provider_secret/client_secret/TestAccTrustProviderSecretResourceClearExpiry.tfmod",
+	)
+	rotateTemplate := readTrustProviderSecretFixture(
+		t,
+		"../../tests/trust_provider_secret/client_secret/TestAccTrustProviderSecretResourceRotate.tfmod",
+	)
+
+	// Generate distinct random client secrets and future canonical UTC RFC 3339 expiration timestamps.
+	initialPrimarySecret := generateRandomClientSecret(t)
+	initialSecondarySecret := generateRandomClientSecret(t)
+	rotatedPrimarySecret := generateRandomClientSecret(t)
+	rotatedSecondarySecret := generateRandomClientSecret(t)
+
+	initialExpiresAt := time.Now().UTC().AddDate(1, 0, 0).Truncate(time.Second).Format(time.RFC3339)
+	updatedExpiresAt := time.Now().UTC().AddDate(2, 0, 0).Truncate(time.Second).Format(time.RFC3339)
+
+	initialReplacer := strings.NewReplacer(
+		"CLIENT_SECRET_1", initialPrimarySecret,
+		"CLIENT_SECRET_2", initialSecondarySecret,
+		"CLIENT_SECRET_EXPIRES_AT_1", initialExpiresAt,
+		"CLIENT_SECRET_EXPIRES_AT_2", updatedExpiresAt,
+	)
+	rotateReplacer := strings.NewReplacer(
+		"ROTATED_CLIENT_SECRET_1", rotatedPrimarySecret,
+		"ROTATED_CLIENT_SECRET_2", rotatedSecondarySecret,
+		"CLIENT_SECRET_EXPIRES_AT_2", updatedExpiresAt,
+	)
+
+	createConfig := initialReplacer.Replace(createTemplate)
+	updateConfig := initialReplacer.Replace(updateTemplate)
+	clearExpiryConfig := initialReplacer.Replace(clearExpiryTemplate)
+	rotateConfig := rotateReplacer.Replace(rotateTemplate)
+
+	samePrimaryID := statecheck.CompareValue(compare.ValuesSame())
+	samePrimaryCreatedAt := statecheck.CompareValue(compare.ValuesSame())
+	sameSecondaryCreatedAt := statecheck.CompareValue(compare.ValuesSame())
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			// Create and Read testing for ClientSecret secrets with and without expires_at.
+			{
+				Config: createConfig,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath1, "id"),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"name",
+						clientSecretInitialName,
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"type",
+						"ClientSecret",
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"expires_at",
+						initialExpiresAt,
+					),
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath1, "created_at"),
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath2, "id"),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"name",
+						clientSecretSecondaryName,
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"type",
+						"ClientSecret",
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"expires_at",
+						"",
+					),
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath2, "created_at"),
+				),
+				ConfigStateChecks: []statecheck.StateCheck{
+					samePrimaryID.AddStateValue(
+						trustProviderSecretClientSecretPath1,
+						tfjsonpath.New("id"),
+					),
+					samePrimaryCreatedAt.AddStateValue(
+						trustProviderSecretClientSecretPath1,
+						tfjsonpath.New("created_at"),
+					),
+					sameSecondaryCreatedAt.AddStateValue(
+						trustProviderSecretClientSecretPath2,
+						tfjsonpath.New("created_at"),
+					),
+				},
+			},
+			// Verify zero plan drift on re-plan for ClientSecret secrets.
+			{
+				Config:             createConfig,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
+			},
+			// ImportState testing.
+			{
+				ResourceName:      trustProviderSecretClientSecretPath1,
+				ImportState:       true,
+				ImportStateVerify: false,
+			},
+			// Update name and expires_at in place without rotating secret, preserving id and created_at.
+			{
+				Config: updateConfig,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							trustProviderSecretClientSecretPath1,
+							plancheck.ResourceActionUpdate,
+						),
+						plancheck.ExpectKnownValue(
+							trustProviderSecretClientSecretPath1,
+							tfjsonpath.New("created_at"),
+							knownvalue.NotNull(),
+						),
+						plancheck.ExpectKnownValue(
+							trustProviderSecretClientSecretPath1,
+							tfjsonpath.New("expires_at"),
+							knownvalue.StringExact(updatedExpiresAt),
+						),
+						plancheck.ExpectResourceAction(
+							trustProviderSecretClientSecretPath2,
+							plancheck.ResourceActionNoop,
+						),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"name",
+						clientSecretRenamedName,
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"type",
+						"ClientSecret",
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"expires_at",
+						updatedExpiresAt,
+					),
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath1, "created_at"),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"name",
+						clientSecretSecondaryName,
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"expires_at",
+						"",
+					),
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath2, "created_at"),
+				),
+				ConfigStateChecks: []statecheck.StateCheck{
+					samePrimaryID.AddStateValue(
+						trustProviderSecretClientSecretPath1,
+						tfjsonpath.New("id"),
+					),
+					samePrimaryCreatedAt.AddStateValue(
+						trustProviderSecretClientSecretPath1,
+						tfjsonpath.New("created_at"),
+					),
+					sameSecondaryCreatedAt.AddStateValue(
+						trustProviderSecretClientSecretPath2,
+						tfjsonpath.New("created_at"),
+					),
+				},
+			},
+			// Clear expires_at in place by omitting it while keeping secret unchanged and preserving created_at.
+			{
+				Config: clearExpiryConfig,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							trustProviderSecretClientSecretPath1,
+							plancheck.ResourceActionUpdate,
+						),
+						plancheck.ExpectKnownValue(
+							trustProviderSecretClientSecretPath1,
+							tfjsonpath.New("expires_at"),
+							knownvalue.StringExact(""),
+						),
+						plancheck.ExpectKnownValue(
+							trustProviderSecretClientSecretPath1,
+							tfjsonpath.New("created_at"),
+							knownvalue.NotNull(),
+						),
+						plancheck.ExpectResourceAction(
+							trustProviderSecretClientSecretPath2,
+							plancheck.ResourceActionNoop,
+						),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"name",
+						clientSecretRenamedName,
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"type",
+						"ClientSecret",
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"expires_at",
+						"",
+					),
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath1, "created_at"),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"name",
+						clientSecretSecondaryName,
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"expires_at",
+						"",
+					),
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath2, "created_at"),
+				),
+				ConfigStateChecks: []statecheck.StateCheck{
+					samePrimaryID.AddStateValue(
+						trustProviderSecretClientSecretPath1,
+						tfjsonpath.New("id"),
+					),
+					samePrimaryCreatedAt.AddStateValue(
+						trustProviderSecretClientSecretPath1,
+						tfjsonpath.New("created_at"),
+					),
+					sameSecondaryCreatedAt.AddStateValue(
+						trustProviderSecretClientSecretPath2,
+						tfjsonpath.New("created_at"),
+					),
+				},
+			},
+			// Rotate both ClientSecret secrets and verify id and created_at stay preserved while expires_at applies cleanly.
+			{
+				Config: rotateConfig,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							trustProviderSecretClientSecretPath1,
+							plancheck.ResourceActionUpdate,
+						),
+						plancheck.ExpectUnknownValue(
+							trustProviderSecretClientSecretPath1,
+							tfjsonpath.New("created_at"),
+						),
+						plancheck.ExpectKnownValue(
+							trustProviderSecretClientSecretPath1,
+							tfjsonpath.New("expires_at"),
+							knownvalue.StringExact(updatedExpiresAt),
+						),
+						plancheck.ExpectResourceAction(
+							trustProviderSecretClientSecretPath2,
+							plancheck.ResourceActionUpdate,
+						),
+						plancheck.ExpectUnknownValue(
+							trustProviderSecretClientSecretPath2,
+							tfjsonpath.New("created_at"),
+						),
+						plancheck.ExpectKnownValue(
+							trustProviderSecretClientSecretPath2,
+							tfjsonpath.New("expires_at"),
+							knownvalue.StringExact(""),
+						),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"name",
+						clientSecretRenamedName,
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"type",
+						"ClientSecret",
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath1,
+						"expires_at",
+						updatedExpiresAt,
+					),
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath1, "created_at"),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"name",
+						clientSecretSecondaryName,
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"type",
+						"ClientSecret",
+					),
+					resource.TestCheckResourceAttr(
+						trustProviderSecretClientSecretPath2,
+						"expires_at",
+						"",
+					),
+					resource.TestCheckResourceAttrSet(trustProviderSecretClientSecretPath2, "created_at"),
+				),
+				ConfigStateChecks: []statecheck.StateCheck{
+					samePrimaryID.AddStateValue(
+						trustProviderSecretClientSecretPath1,
+						tfjsonpath.New("id"),
+					),
+					samePrimaryCreatedAt.AddStateValue(
+						trustProviderSecretClientSecretPath1,
+						tfjsonpath.New("created_at"),
+					),
+					sameSecondaryCreatedAt.AddStateValue(
+						trustProviderSecretClientSecretPath2,
+						tfjsonpath.New("created_at"),
 					),
 				},
 			},

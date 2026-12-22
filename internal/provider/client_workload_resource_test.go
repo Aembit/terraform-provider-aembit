@@ -9,12 +9,21 @@ import (
 	"testing"
 
 	"terraform-provider-aembit/internal/provider/models"
+	"terraform-provider-aembit/internal/provider/validators"
 
 	"aembit.io/aembit"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	fwresource "github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -1905,7 +1914,7 @@ func TestValidateIdentities_MixedUserGroupAndRedirectUri(t *testing.T) {
 
 	foundExpectedError := false
 	for _, diag := range diags.Errors() {
-		if strings.Contains(diag.Detail(), "MCP client workload identities (`oauthRedirectUri` or `cimdClientId`) cannot be combined with other identity types.") {
+		if strings.Contains(diag.Detail(), "MCP client workload identities (`oauthRedirectUri`, `cimdClientId`, or `oauthClientId`) cannot be combined with other identity types.") {
 			foundExpectedError = true
 			break
 		}
@@ -1913,4 +1922,884 @@ func TestValidateIdentities_MixedUserGroupAndRedirectUri(t *testing.T) {
 	if !foundExpectedError {
 		t.Errorf("did not find expected error message in: %v", diags.Errors())
 	}
+}
+
+// makeClientWorkloadConfigRawValue builds a tftypes.Value matching the clientWorkloadResource schema.
+func makeClientWorkloadConfigRawValue(
+	ctx context.Context,
+	t *testing.T,
+	s schema.Schema,
+	m models.ClientWorkloadResourceModel,
+) tftypes.Value {
+	t.Helper()
+
+	objType, ok := s.Type().TerraformType(ctx).(tftypes.Object)
+	require.True(t, ok, "expected schema terraform type to be tftypes.Object")
+
+	toTFVal := func(name string, v attr.Value) tftypes.Value {
+		tfVal, err := v.ToTerraformValue(ctx)
+		require.NoError(t, err, "failed to convert %s to terraform value", name)
+		return tfVal
+	}
+
+	identities := m.Identities
+	if identities.ElementType(ctx) == nil {
+		identities = types.SetNull(models.TfIdentityObjectType)
+	}
+	ssoIdps := m.SsoIdentityProviders
+	if ssoIdps.ElementType(ctx) == nil {
+		ssoIdps = types.SetNull(types.StringType)
+	}
+	tags := m.Tags
+	if tags.ElementType(ctx) == nil {
+		tags = types.MapNull(types.StringType)
+	}
+	tagsAll := m.TagsAll
+	if tagsAll.ElementType(ctx) == nil {
+		tagsAll = types.MapNull(types.StringType)
+	}
+
+	return tftypes.NewValue(objType, map[string]tftypes.Value{
+		"id":                               toTFVal("id", m.ID),
+		"resource_set_id":                  toTFVal("resource_set_id", m.ResourceSetId),
+		"name":                             toTFVal("name", m.Name),
+		"description":                      toTFVal("description", m.Description),
+		"is_active":                        toTFVal("is_active", m.IsActive),
+		"identities":                       toTFVal("identities", identities),
+		"enforce_sso":                      toTFVal("enforce_sso", m.EnforceSso),
+		"sso_identity_providers":           toTFVal("sso_identity_providers", ssoIdps),
+		"tags":                             toTFVal("tags", tags),
+		"tags_all":                         toTFVal("tags_all", tagsAll),
+		"standalone_certificate_authority": toTFVal("standalone_certificate_authority", m.StandaloneCertificateAuthority),
+	})
+}
+
+// assertDiagnosticMatches verifies that diagnostics contain an error matching the expected path, summary, and detail substring.
+func assertDiagnosticMatches(
+	t *testing.T,
+	diags diag.Diagnostics,
+	expectedPath path.Path,
+	expectedSummary string,
+	expectedDetailSubstring string,
+) {
+	t.Helper()
+
+	require.True(t, diags.HasError(), "expected diagnostic error on %s, got none", expectedPath)
+
+	for _, d := range diags.Errors() {
+		withPath, ok := d.(diag.DiagnosticWithPath)
+		if !ok || !withPath.Path().Equal(expectedPath) {
+			continue
+		}
+		if expectedSummary != "" && d.Summary() != expectedSummary {
+			continue
+		}
+		if expectedDetailSubstring != "" && !strings.Contains(d.Detail(), expectedDetailSubstring) {
+			continue
+		}
+		return
+	}
+
+	t.Fatalf(
+		"expected error diagnostic at %s with summary %q and detail containing %q, got: %v",
+		expectedPath,
+		expectedSummary,
+		expectedDetailSubstring,
+		diags.Errors(),
+	)
+}
+
+// TestUnitClientWorkloadValidateConfig_OAuthClientId verifies ValidateConfig rules for oauthClientId identities.
+func TestUnitClientWorkloadValidateConfig_OAuthClientId(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	res := &clientWorkloadResource{}
+	schemaResp := &fwresource.SchemaResponse{}
+	res.Schema(ctx, fwresource.SchemaRequest{}, schemaResp)
+	require.False(t, schemaResp.Diagnostics.HasError(), "unexpected schema diagnostics: %v", schemaResp.Diagnostics)
+	s := schemaResp.Schema
+
+	const (
+		validOAuthClientIdArn = "aembit:useast2:tenant1:identity:oauth_private_client:11111111-2222-3333-4444-555555555555"
+		validRedirectUri      = "https://example.com/callback"
+		validSsoIdpId         = "22222222-3333-4444-5555-666666666666"
+		mixedIdentityDetail   = "MCP client workload identities (`oauthRedirectUri`, `cimdClientId`, or `oauthClientId`) cannot be combined with other identity types."
+		invalidArnSummary     = "Invalid OAuth Client ID Value"
+		invalidArnDetail      = "aembit:<stack>:<tenant>:identity:oauth_private_client:<uuid>"
+	)
+
+	validIdpSet := types.SetValueMust(types.StringType, []attr.Value{types.StringValue(validSsoIdpId)})
+	emptyIdpSet := types.SetValueMust(types.StringType, []attr.Value{})
+
+	testCases := []struct {
+		name                    string
+		identities              []models.IdentitiesModel
+		enforceSso              types.Bool
+		ssoIdentityProviders    types.Set
+		expectError             bool
+		expectedPath            path.Path
+		expectedErrSummary      string
+		expectedDetailSubstring string
+	}{
+		{
+			name: "valid oauthClientId alone with enforce_sso true and sso_identity_providers",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:           types.BoolValue(true),
+			ssoIdentityProviders: validIdpSet,
+		},
+		{
+			name: "valid oauthClientId alone with enforce_sso null defaulting to true and sso_identity_providers",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:           types.BoolNull(),
+			ssoIdentityProviders: validIdpSet,
+		},
+		{
+			name: "valid oauthClientId alone with enforce_sso false and null sso_identity_providers",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:           types.BoolValue(false),
+			ssoIdentityProviders: types.SetNull(types.StringType),
+		},
+		{
+			name: "valid paired oauthClientId and oauthRedirectUri with enforce_sso true",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+				{Type: types.StringValue("oauthRedirectUri"), Value: types.StringValue(validRedirectUri)},
+			},
+			enforceSso:           types.BoolValue(true),
+			ssoIdentityProviders: validIdpSet,
+		},
+		{
+			name: "valid paired oauthClientId and oauthRedirectUri with enforce_sso false",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+				{Type: types.StringValue("oauthRedirectUri"), Value: types.StringValue(validRedirectUri)},
+			},
+			enforceSso:           types.BoolValue(false),
+			ssoIdentityProviders: types.SetNull(types.StringType),
+		},
+		{
+			name: "unknown dynamic oauthClientId value passes ValidateConfig cleanly",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringUnknown()},
+			},
+			enforceSso:           types.BoolValue(true),
+			ssoIdentityProviders: validIdpSet,
+		},
+		{
+			name: "unknown dynamic oauthClientId paired with oauthRedirectUri passes ValidateConfig cleanly",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringUnknown()},
+				{Type: types.StringValue("oauthRedirectUri"), Value: types.StringValue(validRedirectUri)},
+			},
+			enforceSso:           types.BoolValue(true),
+			ssoIdentityProviders: validIdpSet,
+		},
+		{
+			name: "unknown dynamic oauthClientId with unknown sso_identity_providers passes ValidateConfig cleanly",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringUnknown()},
+			},
+			enforceSso:           types.BoolValue(true),
+			ssoIdentityProviders: types.SetUnknown(types.StringType),
+		},
+		{
+			name: "invalid oauthClientId ARN not-a-valid-arn rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue("not-a-valid-arn")},
+			},
+			enforceSso:              types.BoolValue(false),
+			ssoIdentityProviders:    types.SetNull(types.StringType),
+			expectError:             true,
+			expectedPath:            path.Root("identities"),
+			expectedErrSummary:      invalidArnSummary,
+			expectedDetailSubstring: invalidArnDetail,
+		},
+		{
+			name: "invalid oauthClientId ARN empty string rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue("")},
+			},
+			enforceSso:              types.BoolValue(false),
+			ssoIdentityProviders:    types.SetNull(types.StringType),
+			expectError:             true,
+			expectedPath:            path.Root("identities"),
+			expectedErrSummary:      invalidArnSummary,
+			expectedDetailSubstring: invalidArnDetail,
+		},
+		{
+			name: "invalid oauthClientId ARN wrong identity kind rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue("aembit:useast2:tenant1:identity:oidc_id_token:11111111-2222-3333-4444-555555555555")},
+			},
+			enforceSso:              types.BoolValue(false),
+			ssoIdentityProviders:    types.SetNull(types.StringType),
+			expectError:             true,
+			expectedPath:            path.Root("identities"),
+			expectedErrSummary:      invalidArnSummary,
+			expectedDetailSubstring: invalidArnDetail,
+		},
+		{
+			name: "invalid oauthClientId ARN non-UUID suffix rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue("aembit:useast2:tenant1:identity:oauth_private_client:not-a-uuid")},
+			},
+			enforceSso:              types.BoolValue(false),
+			ssoIdentityProviders:    types.SetNull(types.StringType),
+			expectError:             true,
+			expectedPath:            path.Root("identities"),
+			expectedErrSummary:      invalidArnSummary,
+			expectedDetailSubstring: invalidArnDetail,
+		},
+		{
+			name: "invalid oauthClientId ARN extra trailing segment rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue("aembit:useast2:tenant1:identity:oauth_private_client:11111111-2222-3333-4444-555555555555:extra")},
+			},
+			enforceSso:              types.BoolValue(false),
+			ssoIdentityProviders:    types.SetNull(types.StringType),
+			expectError:             true,
+			expectedPath:            path.Root("identities"),
+			expectedErrSummary:      invalidArnSummary,
+			expectedDetailSubstring: invalidArnDetail,
+		},
+		{
+			name: "mixed oauthClientId and k8sNamespace rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+				{Type: types.StringValue("k8sNamespace"), Value: types.StringValue("default")},
+			},
+			enforceSso:              types.BoolValue(true),
+			ssoIdentityProviders:    validIdpSet,
+			expectError:             true,
+			expectedPath:            path.Root("identities"),
+			expectedErrSummary:      errInvalidClientWorkloadIdentitiesConfig,
+			expectedDetailSubstring: mixedIdentityDetail,
+		},
+		{
+			name: "mixed oauthClientId and userGroup rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+				{Type: types.StringValue("userGroup"), Value: types.StringValue("engineering"), IdentityProviderId: types.StringValue(validSsoIdpId)},
+			},
+			enforceSso:              types.BoolValue(true),
+			ssoIdentityProviders:    validIdpSet,
+			expectError:             true,
+			expectedPath:            path.Root("identities"),
+			expectedErrSummary:      errInvalidClientWorkloadIdentitiesConfig,
+			expectedDetailSubstring: mixedIdentityDetail,
+		},
+		{
+			name: "oauthClientId with enforce_sso true and null sso_identity_providers rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:              types.BoolValue(true),
+			ssoIdentityProviders:    types.SetNull(types.StringType),
+			expectError:             true,
+			expectedPath:            path.Root("sso_identity_providers"),
+			expectedErrSummary:      "Missing SSO Identity Providers configuration",
+			expectedDetailSubstring: "`oauthClientId`",
+		},
+		{
+			name: "oauthClientId with enforce_sso true and empty sso_identity_providers rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:              types.BoolValue(true),
+			ssoIdentityProviders:    emptyIdpSet,
+			expectError:             true,
+			expectedPath:            path.Root("sso_identity_providers"),
+			expectedErrSummary:      "Missing SSO Identity Providers configuration",
+			expectedDetailSubstring: "`oauthClientId`",
+		},
+		{
+			name: "oauthClientId with enforce_sso omitted and null sso_identity_providers rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:              types.BoolNull(),
+			ssoIdentityProviders:    types.SetNull(types.StringType),
+			expectError:             true,
+			expectedPath:            path.Root("sso_identity_providers"),
+			expectedErrSummary:      "Missing SSO Identity Providers configuration",
+			expectedDetailSubstring: "`oauthClientId`",
+		},
+		{
+			name: "oauthClientId with enforce_sso false and sso_identity_providers configured rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:              types.BoolValue(false),
+			ssoIdentityProviders:    validIdpSet,
+			expectError:             true,
+			expectedPath:            path.Root("sso_identity_providers"),
+			expectedErrSummary:      "Invalid SSO Identity Providers configuration",
+			expectedDetailSubstring: "cannot be configured when `enforce_sso` is `false`",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			model := newClientWorkloadResourceModel(t, tc.identities, tc.enforceSso, tc.ssoIdentityProviders)
+			req := fwresource.ValidateConfigRequest{
+				Config: tfsdk.Config{
+					Raw:    makeClientWorkloadConfigRawValue(ctx, t, s, model),
+					Schema: s,
+				},
+			}
+			resp := &fwresource.ValidateConfigResponse{}
+
+			res.ValidateConfig(ctx, req, resp)
+
+			if !tc.expectError {
+				require.False(t, resp.Diagnostics.HasError(), "unexpected diagnostics: %v", resp.Diagnostics)
+				return
+			}
+
+			assertDiagnosticMatches(
+				t,
+				resp.Diagnostics,
+				tc.expectedPath,
+				tc.expectedErrSummary,
+				tc.expectedDetailSubstring,
+			)
+		})
+	}
+}
+
+// TestValidateIdentities_OAuthClientId verifies validateMcpIdentityType behavior for oauthClientId identities.
+func TestValidateIdentities_OAuthClientId(t *testing.T) {
+	t.Parallel()
+
+	const (
+		validOAuthClientIdArn = "aembit:useast2:tenant1:identity:oauth_private_client:11111111-2222-3333-4444-555555555555"
+		validRedirectUri      = "https://example.com/callback"
+		validSsoIdpId         = "22222222-3333-4444-5555-666666666666"
+		mixedIdentityDetail   = "MCP client workload identities (`oauthRedirectUri`, `cimdClientId`, or `oauthClientId`) cannot be combined with other identity types."
+		invalidArnSummary     = "Invalid OAuth Client ID Value"
+	)
+
+	validIdpSet := types.SetValueMust(types.StringType, []attr.Value{types.StringValue(validSsoIdpId)})
+
+	testCases := []struct {
+		name                    string
+		identities              []models.IdentitiesModel
+		enforceSso              types.Bool
+		ssoIdentityProviders    types.Set
+		expectError             bool
+		expectedPath            path.Path
+		expectedErrSummary      string
+		expectedDetailSubstring string
+	}{
+		{
+			name: "valid oauthClientId alone with enforce_sso true and sso_identity_providers",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:           types.BoolValue(true),
+			ssoIdentityProviders: validIdpSet,
+		},
+		{
+			name: "valid oauthClientId alone with enforce_sso false",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:           types.BoolValue(false),
+			ssoIdentityProviders: types.SetNull(types.StringType),
+		},
+		{
+			name: "valid paired oauthClientId and oauthRedirectUri",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+				{Type: types.StringValue("oauthRedirectUri"), Value: types.StringValue(validRedirectUri)},
+			},
+			enforceSso:           types.BoolValue(true),
+			ssoIdentityProviders: validIdpSet,
+		},
+		{
+			name: "unknown oauthClientId value is skipped cleanly",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringUnknown()},
+			},
+			enforceSso:           types.BoolValue(true),
+			ssoIdentityProviders: validIdpSet,
+		},
+		{
+			name: "invalid oauthClientId ARN not-a-valid-arn rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue("not-a-valid-arn")},
+			},
+			enforceSso:           types.BoolValue(false),
+			ssoIdentityProviders: types.SetNull(types.StringType),
+			expectError:          true,
+			expectedPath:         path.Root("identities"),
+			expectedErrSummary:   invalidArnSummary,
+		},
+		{
+			name: "invalid oauthClientId ARN wrong identity kind rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue("aembit:useast2:tenant1:identity:oidc_id_token:11111111-2222-3333-4444-555555555555")},
+			},
+			enforceSso:           types.BoolValue(false),
+			ssoIdentityProviders: types.SetNull(types.StringType),
+			expectError:          true,
+			expectedPath:         path.Root("identities"),
+			expectedErrSummary:   invalidArnSummary,
+		},
+		{
+			name: "invalid oauthClientId ARN non-UUID suffix rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue("aembit:useast2:tenant1:identity:oauth_private_client:not-a-uuid")},
+			},
+			enforceSso:           types.BoolValue(false),
+			ssoIdentityProviders: types.SetNull(types.StringType),
+			expectError:          true,
+			expectedPath:         path.Root("identities"),
+			expectedErrSummary:   invalidArnSummary,
+		},
+		{
+			name: "mixed oauthClientId and k8sNamespace rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+				{Type: types.StringValue("k8sNamespace"), Value: types.StringValue("default")},
+			},
+			enforceSso:              types.BoolValue(true),
+			ssoIdentityProviders:    validIdpSet,
+			expectError:             true,
+			expectedPath:            path.Root("identities"),
+			expectedErrSummary:      errInvalidClientWorkloadIdentitiesConfig,
+			expectedDetailSubstring: mixedIdentityDetail,
+		},
+		{
+			name: "mixed oauthClientId and userGroup rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+				{Type: types.StringValue("userGroup"), Value: types.StringValue("engineering"), IdentityProviderId: types.StringValue(validSsoIdpId)},
+			},
+			enforceSso:              types.BoolValue(true),
+			ssoIdentityProviders:    validIdpSet,
+			expectError:             true,
+			expectedPath:            path.Root("identities"),
+			expectedErrSummary:      errInvalidClientWorkloadIdentitiesConfig,
+			expectedDetailSubstring: mixedIdentityDetail,
+		},
+		{
+			name: "oauthClientId with enforce_sso true and missing sso_identity_providers rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:           types.BoolValue(true),
+			ssoIdentityProviders: types.SetNull(types.StringType),
+			expectError:          true,
+			expectedPath:         path.Root("sso_identity_providers"),
+			expectedErrSummary:   "Missing SSO Identity Providers configuration",
+		},
+		{
+			name: "oauthClientId with enforce_sso false and sso_identity_providers rejected",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:           types.BoolValue(false),
+			ssoIdentityProviders: validIdpSet,
+			expectError:          true,
+			expectedPath:         path.Root("sso_identity_providers"),
+			expectedErrSummary:   "Invalid SSO Identity Providers configuration",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			diags := validateMcpIdentityType(tc.identities, tc.enforceSso, tc.ssoIdentityProviders)
+			if !tc.expectError {
+				require.False(t, diags.HasError(), "unexpected diagnostics: %v", diags)
+				return
+			}
+
+			assertDiagnosticMatches(
+				t,
+				diags,
+				tc.expectedPath,
+				tc.expectedErrSummary,
+				tc.expectedDetailSubstring,
+			)
+		})
+	}
+}
+
+// TestConvertClientWorkload_OAuthClientIdRoundTrip verifies DTO/model conversion round-trips
+// and error handling for oauthClientId client workloads, preserving enforce_sso and sso_identity_providers.
+func TestConvertClientWorkload_OAuthClientIdRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	const (
+		validOAuthClientIdArn = "aembit:useast2:tenant1:identity:oauth_private_client:11111111-2222-3333-4444-555555555555"
+		validRedirectUri      = "https://example.com/callback"
+		idpID1                = "22222222-3333-4444-5555-666666666666"
+		idpID2                = "33333333-4444-5555-6666-777777777777"
+		workloadExternalID    = "44444444-5555-6666-7777-888888888888"
+	)
+
+	roundTripCases := []struct {
+		name               string
+		identities         []models.IdentitiesModel
+		enforceSso         types.Bool
+		ssoIdps            types.Set
+		expectedEnforceSso bool
+		expectedIdps       []string
+	}{
+		{
+			name: "oauthClientId alone with enforce_sso true and multiple sso_identity_providers",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso: types.BoolValue(true),
+			ssoIdps: types.SetValueMust(types.StringType, []attr.Value{
+				types.StringValue(idpID1),
+				types.StringValue(idpID2),
+			}),
+			expectedEnforceSso: true,
+			expectedIdps:       []string{idpID1, idpID2},
+		},
+		{
+			name: "oauthClientId alone with enforce_sso false and no sso_identity_providers",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:         types.BoolValue(false),
+			ssoIdps:            types.SetNull(types.StringType),
+			expectedEnforceSso: false,
+			expectedIdps:       nil,
+		},
+		{
+			name: "paired oauthClientId and oauthRedirectUri with enforce_sso true",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+				{Type: types.StringValue("oauthRedirectUri"), Value: types.StringValue(validRedirectUri)},
+			},
+			enforceSso: types.BoolValue(true),
+			ssoIdps: types.SetValueMust(types.StringType, []attr.Value{
+				types.StringValue(idpID1),
+			}),
+			expectedEnforceSso: true,
+			expectedIdps:       []string{idpID1},
+		},
+	}
+
+	for _, tc := range roundTripCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			inputModel := newClientWorkloadResourceModel(t, tc.identities, tc.enforceSso, tc.ssoIdps)
+			externalID := workloadExternalID
+			dto, diags := convertClientWorkloadModelToDTO(ctx, inputModel, &externalID, nil)
+			require.False(t, diags.HasError(), "unexpected model-to-DTO diagnostics: %v", diags)
+			require.Equal(t, tc.expectedEnforceSso, dto.EnforceSso)
+			require.Len(t, dto.Identities, len(tc.identities))
+			require.ElementsMatch(t, tc.expectedIdps, dto.SsoIdentityProviders)
+
+			roundTripModel := convertClientWorkloadDTOToModel(ctx, dto, &inputModel)
+			require.Equal(t, types.BoolValue(tc.expectedEnforceSso), roundTripModel.EnforceSso)
+
+			if len(tc.expectedIdps) == 0 {
+				require.True(t, roundTripModel.SsoIdentityProviders.IsNull(), "expected null sso_identity_providers")
+			} else {
+				for _, expectedID := range tc.expectedIdps {
+					assertSetContainsString(t, roundTripModel.SsoIdentityProviders, expectedID)
+				}
+			}
+
+			var roundTripIdentities []models.IdentitiesModel
+			extractDiags := roundTripModel.Identities.ElementsAs(ctx, &roundTripIdentities, false)
+			require.False(t, extractDiags.HasError(), "unexpected diagnostics extracting round-trip identities: %v", extractDiags)
+			require.Len(t, roundTripIdentities, len(tc.identities))
+
+			foundByType := make(map[string]string, len(roundTripIdentities))
+			for _, id := range roundTripIdentities {
+				foundByType[id.Type.ValueString()] = id.Value.ValueString()
+				require.True(t, id.ClaimName.IsNull(), "expected null claim_name for %s", id.Type.ValueString())
+				require.True(t, id.IdentityProviderId.IsNull(), "expected null identity_provider_id for %s", id.Type.ValueString())
+			}
+			for _, expected := range tc.identities {
+				require.Equal(t, expected.Value.ValueString(), foundByType[expected.Type.ValueString()])
+			}
+		})
+	}
+
+	t.Run("DTOToModel preserves enforce_sso false and sso_identity_providers for oauthClientId", func(t *testing.T) {
+		t.Parallel()
+
+		model := convertClientWorkloadDTOToModel(ctx, aembit.ClientWorkloadExternalDTO{
+			AccessEntityDTO: aembit.AccessEntityDTO{
+				EntityDTO: aembit.EntityDTO{
+					ExternalID: workloadExternalID,
+					Name:       "oauth client workload",
+					IsActive:   true,
+				},
+			},
+			Identities: []aembit.ClientWorkloadIdentityDTO{
+				{Type: "oauthClientId", Value: validOAuthClientIdArn},
+			},
+			EnforceSso:           false,
+			SsoIdentityProviders: []string{idpID1},
+		}, &models.ClientWorkloadResourceModel{})
+
+		require.False(t, model.EnforceSso.ValueBool(), "expected oauthClientId workload enforce_sso to stay false")
+		assertSetContainsString(t, model.SsoIdentityProviders, idpID1)
+	})
+
+	errorCases := []struct {
+		name               string
+		identities         []models.IdentitiesModel
+		enforceSso         types.Bool
+		ssoIdps            types.Set
+		expectedPath       path.Path
+		expectedErrSummary string
+	}{
+		{
+			name: "invalid oauthClientId ARN rejected on model-to-DTO conversion",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue("not-a-valid-arn")},
+			},
+			enforceSso:         types.BoolValue(false),
+			ssoIdps:            types.SetNull(types.StringType),
+			expectedPath:       path.Root("identities"),
+			expectedErrSummary: "Invalid OAuth Client ID Value",
+		},
+		{
+			name: "mixed oauthClientId and k8sNamespace rejected on model-to-DTO conversion",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+				{Type: types.StringValue("k8sNamespace"), Value: types.StringValue("default")},
+			},
+			enforceSso:         types.BoolValue(true),
+			ssoIdps:            types.SetValueMust(types.StringType, []attr.Value{types.StringValue(idpID1)}),
+			expectedPath:       path.Root("identities"),
+			expectedErrSummary: errInvalidClientWorkloadIdentitiesConfig,
+		},
+		{
+			name: "oauthClientId with enforce_sso true and missing sso_identity_providers rejected on model-to-DTO conversion",
+			identities: []models.IdentitiesModel{
+				{Type: types.StringValue("oauthClientId"), Value: types.StringValue(validOAuthClientIdArn)},
+			},
+			enforceSso:         types.BoolValue(true),
+			ssoIdps:            types.SetNull(types.StringType),
+			expectedPath:       path.Root("sso_identity_providers"),
+			expectedErrSummary: "Missing SSO Identity Providers configuration",
+		},
+	}
+
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			inputModel := newClientWorkloadResourceModel(t, tc.identities, tc.enforceSso, tc.ssoIdps)
+			_, diags := convertClientWorkloadModelToDTO(ctx, inputModel, nil, nil)
+			assertDiagnosticMatches(t, diags, tc.expectedPath, tc.expectedErrSummary, "")
+		})
+	}
+}
+
+// checkClientWorkloadIdentityMatchesResourceAttr verifies that a client workload identities set
+// contains an entry with expectedType whose value matches targetAttr on targetResource.
+func checkClientWorkloadIdentityMatchesResourceAttr(
+	workloadResource string,
+	expectedType string,
+	targetResource string,
+	targetAttr string,
+) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		cwState, ok := s.RootModule().Resources[workloadResource]
+		if !ok {
+			return fmt.Errorf("resource not found: %s", workloadResource)
+		}
+		targetState, ok := s.RootModule().Resources[targetResource]
+		if !ok {
+			return fmt.Errorf("resource not found: %s", targetResource)
+		}
+		expectedValue := targetState.Primary.Attributes[targetAttr]
+		if expectedValue == "" {
+			return fmt.Errorf("attribute %s on %s is empty", targetAttr, targetResource)
+		}
+
+		for key, val := range cwState.Primary.Attributes {
+			if !strings.HasPrefix(key, "identities.") || !strings.HasSuffix(key, ".type") {
+				continue
+			}
+			if val != expectedType {
+				continue
+			}
+			valueKey := strings.TrimSuffix(key, ".type") + ".value"
+			if cwState.Primary.Attributes[valueKey] == expectedValue {
+				return nil
+			}
+		}
+
+		return fmt.Errorf(
+			"expected %s identities to contain type=%q with value matching %s.%s (%q)",
+			workloadResource,
+			expectedType,
+			targetResource,
+			targetAttr,
+			expectedValue,
+		)
+	}
+}
+
+// TestAccClientWorkloadResource_OAuthClientId verifies acceptance testing of a client workload
+// bound to an OAuth Private Client trust provider via oauthClientId alongside oauthRedirectUri.
+func TestAccClientWorkloadResource_OAuthClientId(t *testing.T) {
+	t.Parallel()
+
+	createFile, err := os.ReadFile(
+		"../../tests/client/oauth-client-id/TestAccClientWorkloadResource.tf",
+	)
+	require.NoError(t, err)
+	modifyFile, err := os.ReadFile(
+		"../../tests/client/oauth-client-id/TestAccClientWorkloadResource.tfmod",
+	)
+	require.NoError(t, err)
+
+	createFileConfig, modifyFileConfig, newValue := randomizeFileConfigs(
+		string(createFile),
+		string(modifyFile),
+		"replace",
+	)
+
+	const trustProviderResource = "aembit_trust_provider.oauth_private_client"
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			// Create and Read testing
+			{
+				Config: createFileConfig,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(trustProviderResource, "id"),
+					resource.TestCheckResourceAttr(
+						trustProviderResource,
+						"oauth_private_client.zero_ui_enabled",
+						"false",
+					),
+					resource.TestMatchResourceAttr(
+						trustProviderResource,
+						"client_id",
+						validators.OAuthClientIdArnRegex,
+					),
+					resource.TestCheckResourceAttr(
+						testCWResource,
+						"name",
+						"TF Acceptance - OAuth Client ID",
+					),
+					resource.TestCheckResourceAttr(
+						testCWResource,
+						"description",
+						"Acceptance Test Client Workload",
+					),
+					resource.TestCheckResourceAttr(testCWResource, "is_active", "false"),
+					resource.TestCheckResourceAttr(
+						testCWResource,
+						testCWResourceIdentitiesCount,
+						"2",
+					),
+					checkClientWorkloadIdentityMatchesResourceAttr(
+						testCWResource,
+						"oauthClientId",
+						trustProviderResource,
+						"client_id",
+					),
+					resource.TestCheckTypeSetElemNestedAttrs(
+						testCWResource,
+						"identities.*",
+						map[string]string{
+							"type":  "oauthRedirectUri",
+							"value": fmt.Sprintf("https://%s.aembit.local:12345", newValue),
+						},
+					),
+					resource.TestCheckResourceAttr(testCWResource, "enforce_sso", "true"),
+					resource.TestCheckResourceAttr(
+						testCWResource,
+						"sso_identity_providers.#",
+						"2",
+					),
+					resource.TestCheckResourceAttrSet(testCWResource, "id"),
+					resource.TestCheckResourceAttrSet(testCWResource, "sso_identity_providers.0"),
+					resource.TestCheckResourceAttrSet(testCWResource, "sso_identity_providers.1"),
+				),
+			},
+			// ImportState testing
+			{ResourceName: testCWResource, ImportState: true, ImportStateVerify: true},
+			// Update and Read testing
+			{
+				Config: modifyFileConfig,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(
+							testCWResource,
+							plancheck.ResourceActionUpdate,
+						),
+					},
+					PostApplyPostRefresh: []plancheck.PlanCheck{
+						plancheck.ExpectEmptyPlan(),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(
+						testCWResource,
+						"name",
+						"TF Acceptance - OAuth Client ID - Modified",
+					),
+					resource.TestCheckResourceAttr(testCWResource, "is_active", "true"),
+					resource.TestCheckResourceAttr(testCWResource, "enforce_sso", "true"),
+					resource.TestCheckResourceAttr(
+						testCWResource,
+						testCWResourceIdentitiesCount,
+						"2",
+					),
+					checkClientWorkloadIdentityMatchesResourceAttr(
+						testCWResource,
+						"oauthClientId",
+						trustProviderResource,
+						"client_id",
+					),
+					resource.TestCheckTypeSetElemNestedAttrs(
+						testCWResource,
+						"identities.*",
+						map[string]string{
+							"type":  "oauthRedirectUri",
+							"value": fmt.Sprintf("https://%s.aembit.local:123456", newValue),
+						},
+					),
+					resource.TestCheckResourceAttr(
+						testCWResource,
+						"sso_identity_providers.#",
+						"1",
+					),
+				),
+			},
+			// Verify zero plan drift on re-plan
+			{
+				Config:             modifyFileConfig,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: false,
+			},
+			// Delete testing automatically occurs in TestCase
+		},
+	})
 }

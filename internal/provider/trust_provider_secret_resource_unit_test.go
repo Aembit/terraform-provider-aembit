@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -77,7 +78,7 @@ func makeTrustProviderSecretNullRawValue(ctx context.Context, t *testing.T, s sc
 	return tftypes.NewValue(objType, nil)
 }
 
-// TestUnitTrustProviderSecretSchema verifies the schema flags and validators for name and created_at.
+// TestUnitTrustProviderSecretSchema verifies schema flags, defaults, and validators for trust provider secret attributes.
 func TestUnitTrustProviderSecretSchema(t *testing.T) {
 	t.Parallel()
 
@@ -160,6 +161,105 @@ func TestUnitTrustProviderSecretSchema(t *testing.T) {
 		require.False(t, createdAtAttr.Optional, "expected created_at.Optional to be false")
 		require.False(t, createdAtAttr.Required, "expected created_at.Required to be false")
 	})
+
+	t.Run("type attribute allows Certificate, SymmetricKey, and ClientSecret with Certificate default", func(t *testing.T) {
+		t.Parallel()
+
+		attrVal, ok := s.Attributes["type"]
+		require.True(t, ok, "expected type attribute in schema")
+
+		typeAttr, ok := attrVal.(schema.StringAttribute)
+		require.True(t, ok, "expected type attribute to be schema.StringAttribute")
+
+		require.True(t, typeAttr.Optional, "expected type.Optional to be true")
+		require.True(t, typeAttr.Computed, "expected type.Computed to be true")
+		require.False(t, typeAttr.Required, "expected type.Required to be false")
+		require.NotNil(t, typeAttr.Default, "expected type.Default to be configured")
+
+		var defaultResp defaults.StringResponse
+		typeAttr.Default.DefaultString(ctx, defaults.StringRequest{Path: path.Root("type")}, &defaultResp)
+		require.False(t, defaultResp.Diagnostics.HasError(), "unexpected default diagnostics: %v", defaultResp.Diagnostics)
+		require.Equal(t, types.StringValue("Certificate"), defaultResp.PlanValue)
+
+		require.NotEmpty(t, typeAttr.Validators, "expected type to have OneOf validator configured")
+
+		typeCases := []struct {
+			name        string
+			input       string
+			expectError bool
+		}{
+			{
+				name:        "Certificate accepted",
+				input:       "Certificate",
+				expectError: false,
+			},
+			{
+				name:        "SymmetricKey accepted",
+				input:       "SymmetricKey",
+				expectError: false,
+			},
+			{
+				name:        "ClientSecret accepted",
+				input:       "ClientSecret",
+				expectError: false,
+			},
+			{
+				name:        "unsupported secret type rejected",
+				input:       "InvalidType",
+				expectError: true,
+			},
+		}
+
+		for _, tc := range typeCases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				var resp validator.StringResponse
+				req := validator.StringRequest{
+					Path:        path.Root("type"),
+					ConfigValue: types.StringValue(tc.input),
+				}
+				for _, v := range typeAttr.Validators {
+					v.ValidateString(ctx, req, &resp)
+				}
+
+				if tc.expectError {
+					require.True(t, resp.Diagnostics.HasError(), "expected validation error for type %q", tc.input)
+				} else {
+					require.False(t, resp.Diagnostics.HasError(), "unexpected validation error for type %q: %v", tc.input, resp.Diagnostics)
+				}
+			})
+		}
+	})
+
+	t.Run("expires_at attribute is optional and computed", func(t *testing.T) {
+		t.Parallel()
+
+		attrVal, ok := s.Attributes["expires_at"]
+		require.True(t, ok, "expected expires_at attribute in schema")
+
+		expiresAtAttr, ok := attrVal.(schema.StringAttribute)
+		require.True(t, ok, "expected expires_at attribute to be schema.StringAttribute")
+
+		require.True(t, expiresAtAttr.Optional, "expected expires_at.Optional to be true")
+		require.True(t, expiresAtAttr.Computed, "expected expires_at.Computed to be true")
+		require.False(t, expiresAtAttr.Required, "expected expires_at.Required to be false")
+	})
+
+	t.Run("secret attribute remains required and sensitive", func(t *testing.T) {
+		t.Parallel()
+
+		attrVal, ok := s.Attributes["secret"]
+		require.True(t, ok, "expected secret attribute in schema")
+
+		secretAttr, ok := attrVal.(schema.StringAttribute)
+		require.True(t, ok, "expected secret attribute to be schema.StringAttribute")
+
+		require.True(t, secretAttr.Required, "expected secret.Required to be true")
+		require.True(t, secretAttr.Sensitive, "expected secret.Sensitive to be true")
+		require.False(t, secretAttr.Optional, "expected secret.Optional to be false")
+		require.False(t, secretAttr.Computed, "expected secret.Computed to be false")
+	})
 }
 
 // TestUnitTrustProviderSecretResourceModelToDTO verifies conversion from Terraform model to API DTO.
@@ -173,6 +273,8 @@ func TestUnitTrustProviderSecretResourceModelToDTO(t *testing.T) {
 	encodedRotatedKey := base64.StdEncoding.EncodeToString([]byte(rawRotatedKey))
 	rawCert := "-----BEGIN CERTIFICATE-----\nMIIBIjANBgkq\n-----END CERTIFICATE-----"
 	encodedCert := base64.StdEncoding.EncodeToString([]byte(rawCert))
+	rawClientSecret := "cs_live_raw_secret_value_12345"
+	rawRotatedClientSecret := "cs_live_rotated_secret_value_67890"
 
 	testCases := []struct {
 		name          string
@@ -297,6 +399,147 @@ func TestUnitTrustProviderSecretResourceModelToDTO(t *testing.T) {
 				Secret:     "",
 			},
 		},
+		{
+			name: "ClientSecret create sends raw secret without base64 encoding and maps expires_at",
+			model: models.TrustProviderSecretResourceModel{
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue(rawClientSecret),
+				Name:            types.StringValue("primary-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringNull(),
+				ExpiresAt:       types.StringValue("2026-12-31T23:59:59Z"),
+				CreatedAt:       types.StringValue("2026-04-01T10:00:00Z"),
+			},
+			externalID:    nil,
+			includeSecret: true,
+			expectedDTO: aembit.TrustProviderSecretDTO{
+				ExternalID: "",
+				Name:       "primary-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "2026-12-31T23:59:59Z",
+				CreatedAt:  "",
+				Secret:     rawClientSecret,
+			},
+		},
+		{
+			name: "ClientSecret create with null expires_at sends raw secret and omits expires_at",
+			model: models.TrustProviderSecretResourceModel{
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue(rawClientSecret),
+				Name:            types.StringValue("no-expiry-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringNull(),
+				ExpiresAt:       types.StringNull(),
+				CreatedAt:       types.StringNull(),
+			},
+			externalID:    nil,
+			includeSecret: true,
+			expectedDTO: aembit.TrustProviderSecretDTO{
+				ExternalID: "",
+				Name:       "no-expiry-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "",
+				CreatedAt:  "",
+				Secret:     rawClientSecret,
+			},
+		},
+		{
+			name: "ClientSecret create with unknown expires_at sends raw secret and omits expires_at",
+			model: models.TrustProviderSecretResourceModel{
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue(rawClientSecret),
+				Name:            types.StringValue("unknown-expiry-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringNull(),
+				ExpiresAt:       types.StringUnknown(),
+				CreatedAt:       types.StringUnknown(),
+			},
+			externalID:    nil,
+			includeSecret: true,
+			expectedDTO: aembit.TrustProviderSecretDTO{
+				ExternalID: "",
+				Name:       "unknown-expiry-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "",
+				CreatedAt:  "",
+				Secret:     rawClientSecret,
+			},
+		},
+		{
+			name: "ClientSecret metadata-only update omits secret and preserves name, expires_at, and external ID",
+			model: models.TrustProviderSecretResourceModel{
+				ID:              types.StringValue(existingID),
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue(rawClientSecret),
+				Name:            types.StringValue("renamed-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringNull(),
+				ExpiresAt:       types.StringValue("2027-06-30T12:00:00Z"),
+				CreatedAt:       types.StringValue("2026-04-01T10:00:00Z"),
+			},
+			externalID:    &existingID,
+			includeSecret: false,
+			expectedDTO: aembit.TrustProviderSecretDTO{
+				ExternalID: existingID,
+				Name:       "renamed-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "2027-06-30T12:00:00Z",
+				CreatedAt:  "",
+				Secret:     "",
+			},
+		},
+		{
+			name: "ClientSecret metadata-only update clearing expires_at omits both secret and expires_at",
+			model: models.TrustProviderSecretResourceModel{
+				ID:              types.StringValue(existingID),
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue(rawClientSecret),
+				Name:            types.StringValue("renamed-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringNull(),
+				ExpiresAt:       types.StringValue(""),
+				CreatedAt:       types.StringValue("2026-04-01T10:00:00Z"),
+			},
+			externalID:    &existingID,
+			includeSecret: false,
+			expectedDTO: aembit.TrustProviderSecretDTO{
+				ExternalID: existingID,
+				Name:       "renamed-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "",
+				CreatedAt:  "",
+				Secret:     "",
+			},
+		},
+		{
+			name: "ClientSecret rotation sends new raw secret without base64 encoding",
+			model: models.TrustProviderSecretResourceModel{
+				ID:              types.StringValue(existingID),
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue(rawRotatedClientSecret),
+				Name:            types.StringValue("primary-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringNull(),
+				ExpiresAt:       types.StringValue("2027-12-31T23:59:59Z"),
+				CreatedAt:       types.StringValue("2026-04-01T10:00:00Z"),
+			},
+			externalID:    &existingID,
+			includeSecret: true,
+			expectedDTO: aembit.TrustProviderSecretDTO{
+				ExternalID: existingID,
+				Name:       "primary-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "2027-12-31T23:59:59Z",
+				CreatedAt:  "",
+				Secret:     rawRotatedClientSecret,
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -410,6 +653,94 @@ func TestUnitTrustProviderSecretDTOToModel(t *testing.T) {
 				CreatedAt:       types.StringValue("2026-12-15T18:38:53.031686Z"),
 			},
 		},
+		{
+			name: "ClientSecret normalizes both created_at and expires_at from RFC 3339 offsets with sub-microsecond truncation",
+			dto: aembit.TrustProviderSecretDTO{
+				ExternalID: "11111111-2222-3333-4444-555555555555",
+				Name:       "primary-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "2026-12-31T23:59:59.6543219+02:00",
+				CreatedAt:  "2026-04-01T14:34:56.1234568+02:00",
+			},
+			planModel: planModel,
+			expected: models.TrustProviderSecretResourceModel{
+				ID:              types.StringValue("11111111-2222-3333-4444-555555555555"),
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue("my-secret-value"),
+				Name:            types.StringValue("primary-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringValue(""),
+				ExpiresAt:       types.StringValue("2026-12-31T21:59:59.654321Z"),
+				CreatedAt:       types.StringValue("2026-04-01T12:34:56.123456Z"),
+			},
+		},
+		{
+			name: "ClientSecret normalizes both created_at and expires_at from zone-less GET microsecond timestamps",
+			dto: aembit.TrustProviderSecretDTO{
+				ExternalID: "11111111-2222-3333-4444-555555555555",
+				Name:       "primary-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "2026-12-31T23:59:59.123456",
+				CreatedAt:  "2026-04-01T12:34:56.654321",
+			},
+			planModel: planModel,
+			expected: models.TrustProviderSecretResourceModel{
+				ID:              types.StringValue("11111111-2222-3333-4444-555555555555"),
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue("my-secret-value"),
+				Name:            types.StringValue("primary-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringValue(""),
+				ExpiresAt:       types.StringValue("2026-12-31T23:59:59.123456Z"),
+				CreatedAt:       types.StringValue("2026-04-01T12:34:56.654321Z"),
+			},
+		},
+		{
+			name: "ClientSecret strips trailing fractional zeros on both created_at and expires_at",
+			dto: aembit.TrustProviderSecretDTO{
+				ExternalID: "11111111-2222-3333-4444-555555555555",
+				Name:       "primary-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "2026-12-31T23:59:59.0000005Z",
+				CreatedAt:  "2026-04-01T12:34:56.1230009Z",
+			},
+			planModel: planModel,
+			expected: models.TrustProviderSecretResourceModel{
+				ID:              types.StringValue("11111111-2222-3333-4444-555555555555"),
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue("my-secret-value"),
+				Name:            types.StringValue("primary-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringValue(""),
+				ExpiresAt:       types.StringValue("2026-12-31T23:59:59Z"),
+				CreatedAt:       types.StringValue("2026-04-01T12:34:56.123Z"),
+			},
+		},
+		{
+			name: "ClientSecret preserves empty expires_at when server returns no expiration",
+			dto: aembit.TrustProviderSecretDTO{
+				ExternalID: "11111111-2222-3333-4444-555555555555",
+				Name:       "no-expiry-client-secret",
+				Type:       "ClientSecret",
+				Subject:    "",
+				ExpiresAt:  "",
+				CreatedAt:  "2026-04-01T12:34:56.000000",
+			},
+			planModel: planModel,
+			expected: models.TrustProviderSecretResourceModel{
+				ID:              types.StringValue("11111111-2222-3333-4444-555555555555"),
+				TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+				Secret:          types.StringValue("my-secret-value"),
+				Name:            types.StringValue("no-expiry-client-secret"),
+				Type:            types.StringValue("ClientSecret"),
+				Subject:         types.StringValue(""),
+				ExpiresAt:       types.StringValue(""),
+				CreatedAt:       types.StringValue("2026-04-01T12:34:56Z"),
+			},
+		},
 	}
 
 	for _, tc := range testCases {
@@ -422,8 +753,8 @@ func TestUnitTrustProviderSecretDTOToModel(t *testing.T) {
 	}
 }
 
-// TestUnitTrustProviderSecretNormalizeCreatedAt verifies canonical UTC microsecond normalization for created_at values.
-func TestUnitTrustProviderSecretNormalizeCreatedAt(t *testing.T) {
+// TestUnitTrustProviderSecretNormalizeTimestamp verifies canonical UTC microsecond normalization for secret timestamps.
+func TestUnitTrustProviderSecretNormalizeTimestamp(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
@@ -477,6 +808,16 @@ func TestUnitTrustProviderSecretNormalizeCreatedAt(t *testing.T) {
 			expected: "2026-12-15T18:38:53.031686Z",
 		},
 		{
+			name:     "all-zero fractional UTC timestamp strips fractional seconds",
+			raw:      "2026-12-31T23:59:59.0000000Z",
+			expected: "2026-12-31T23:59:59Z",
+		},
+		{
+			name:     "all-zero fractional zone-less timestamp normalizes to whole-second UTC",
+			raw:      "2026-12-31T23:59:59.000000",
+			expected: "2026-12-31T23:59:59Z",
+		},
+		{
 			name:     "empty string returns empty string",
 			raw:      "",
 			expected: "",
@@ -492,13 +833,13 @@ func TestUnitTrustProviderSecretNormalizeCreatedAt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := normalizeTrustProviderSecretCreatedAt(tc.raw)
+			got := normalizeTrustProviderSecretTimestamp(tc.raw)
 			require.Equal(t, tc.expected, got)
 		})
 	}
 }
 
-// TestUnitTrustProviderSecretValidateConfig verifies ValidateConfig rules for name and type combinations.
+// TestUnitTrustProviderSecretValidateConfig verifies ValidateConfig rules for name, type, and expires_at combinations.
 func TestUnitTrustProviderSecretValidateConfig(t *testing.T) {
 	t.Parallel()
 
@@ -506,7 +847,7 @@ func TestUnitTrustProviderSecretValidateConfig(t *testing.T) {
 	s := getTrustProviderSecretTestSchema(t)
 	res := &trustProviderSecretResource{}
 
-	baseModel := func(secretType, secretName types.String) models.TrustProviderSecretResourceModel {
+	baseModel := func(secretType, secretName, expiresAt types.String) models.TrustProviderSecretResourceModel {
 		return models.TrustProviderSecretResourceModel{
 			ID:              types.StringNull(),
 			TrustProviderID: types.StringValue("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
@@ -514,7 +855,7 @@ func TestUnitTrustProviderSecretValidateConfig(t *testing.T) {
 			Name:            secretName,
 			Type:            secretType,
 			Subject:         types.StringNull(),
-			ExpiresAt:       types.StringNull(),
+			ExpiresAt:       expiresAt,
 			CreatedAt:       types.StringNull(),
 		}
 	}
@@ -523,83 +864,275 @@ func TestUnitTrustProviderSecretValidateConfig(t *testing.T) {
 		name               string
 		model              models.TrustProviderSecretResourceModel
 		expectError        bool
+		expectedPath       path.Path
 		expectedErrSummary string
 	}{
 		{
 			name:        "valid named SymmetricKey",
-			model:       baseModel(types.StringValue("SymmetricKey"), types.StringValue("primary-key")),
+			model:       baseModel(types.StringValue("SymmetricKey"), types.StringValue("primary-key"), types.StringNull()),
 			expectError: false,
 		},
 		{
 			name:        "omitted name on explicit Certificate",
-			model:       baseModel(types.StringValue("Certificate"), types.StringNull()),
+			model:       baseModel(types.StringValue("Certificate"), types.StringNull(), types.StringNull()),
 			expectError: false,
 		},
 		{
 			name:        "omitted name on omitted default type",
-			model:       baseModel(types.StringNull(), types.StringNull()),
+			model:       baseModel(types.StringNull(), types.StringNull(), types.StringNull()),
 			expectError: false,
 		},
 		{
 			name:        "omitted name on SymmetricKey",
-			model:       baseModel(types.StringValue("SymmetricKey"), types.StringNull()),
+			model:       baseModel(types.StringValue("SymmetricKey"), types.StringNull(), types.StringNull()),
 			expectError: false,
 		},
 		{
 			name:        "unknown name on Certificate",
-			model:       baseModel(types.StringValue("Certificate"), types.StringUnknown()),
+			model:       baseModel(types.StringValue("Certificate"), types.StringUnknown(), types.StringNull()),
 			expectError: false,
 		},
 		{
 			name:        "unknown name on SymmetricKey",
-			model:       baseModel(types.StringValue("SymmetricKey"), types.StringUnknown()),
+			model:       baseModel(types.StringValue("SymmetricKey"), types.StringUnknown(), types.StringNull()),
 			expectError: false,
 		},
 		{
 			name:        "unknown type with valid name",
-			model:       baseModel(types.StringUnknown(), types.StringValue("primary-key")),
+			model:       baseModel(types.StringUnknown(), types.StringValue("primary-key"), types.StringNull()),
 			expectError: false,
 		},
 		{
 			name:        "unknown type with unknown name",
-			model:       baseModel(types.StringUnknown(), types.StringUnknown()),
+			model:       baseModel(types.StringUnknown(), types.StringUnknown(), types.StringNull()),
+			expectError: false,
+		},
+		{
+			name:        "valid ClientSecret with name and omitted expires_at",
+			model:       baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringNull()),
+			expectError: false,
+		},
+		{
+			name:        "valid ClientSecret with unknown name",
+			model:       baseModel(types.StringValue("ClientSecret"), types.StringUnknown(), types.StringNull()),
+			expectError: false,
+		},
+		{
+			name:        "valid ClientSecret with canonical whole-second UTC expires_at",
+			model:       baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59Z")),
+			expectError: false,
+		},
+		{
+			name:        "valid ClientSecret with canonical microsecond UTC expires_at",
+			model:       baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59.123456Z")),
+			expectError: false,
+		},
+		{
+			name:        "valid ClientSecret with canonical fractional UTC expires_at without trailing zeros",
+			model:       baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59.12Z")),
+			expectError: false,
+		},
+		{
+			name:        "valid ClientSecret with unknown expires_at",
+			model:       baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringUnknown()),
+			expectError: false,
+		},
+		{
+			name:        "unknown expires_at on Certificate allowed",
+			model:       baseModel(types.StringValue("Certificate"), types.StringNull(), types.StringUnknown()),
+			expectError: false,
+		},
+		{
+			name:        "unknown expires_at on SymmetricKey allowed",
+			model:       baseModel(types.StringValue("SymmetricKey"), types.StringValue("primary-key"), types.StringUnknown()),
+			expectError: false,
+		},
+		{
+			name:        "unknown type with canonical UTC expires_at allowed",
+			model:       baseModel(types.StringUnknown(), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59Z")),
 			expectError: false,
 		},
 		{
 			name:               "explicit name rejected when type is Certificate",
-			model:              baseModel(types.StringValue("Certificate"), types.StringValue("cert-name")),
+			model:              baseModel(types.StringValue("Certificate"), types.StringValue("cert-name"), types.StringNull()),
 			expectError:        true,
+			expectedPath:       path.Root("name"),
 			expectedErrSummary: "Invalid Secret Name Configuration",
 		},
 		{
 			name:               "explicit name rejected when type is omitted and defaults to Certificate",
-			model:              baseModel(types.StringNull(), types.StringValue("cert-name")),
+			model:              baseModel(types.StringNull(), types.StringValue("cert-name"), types.StringNull()),
 			expectError:        true,
+			expectedPath:       path.Root("name"),
 			expectedErrSummary: "Invalid Secret Name Configuration",
 		},
 		{
-			name:               "whitespace-only name rejected",
-			model:              baseModel(types.StringValue("SymmetricKey"), types.StringValue("   ")),
+			name:               "null name rejected when type is ClientSecret",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringNull(), types.StringNull()),
 			expectError:        true,
+			expectedPath:       path.Root("name"),
+			expectedErrSummary: "Missing Required Secret Name",
+		},
+		{
+			name:               "empty name rejected for ClientSecret",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue(""), types.StringNull()),
+			expectError:        true,
+			expectedPath:       path.Root("name"),
 			expectedErrSummary: "Invalid Secret Name",
 		},
 		{
-			name:               "leading whitespace name rejected",
-			model:              baseModel(types.StringValue("SymmetricKey"), types.StringValue(" padded-key")),
+			name:               "whitespace-only name rejected for ClientSecret",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("   "), types.StringNull()),
 			expectError:        true,
+			expectedPath:       path.Root("name"),
 			expectedErrSummary: "Invalid Secret Name",
 		},
 		{
-			name:               "trailing whitespace name rejected",
-			model:              baseModel(types.StringValue("SymmetricKey"), types.StringValue("padded-key ")),
+			name:               "leading whitespace name rejected for ClientSecret",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue(" client-secret"), types.StringNull()),
 			expectError:        true,
+			expectedPath:       path.Root("name"),
 			expectedErrSummary: "Invalid Secret Name",
 		},
 		{
-			name:               "leading and trailing whitespace name rejected",
-			model:              baseModel(types.StringValue("SymmetricKey"), types.StringValue(" padded-key ")),
+			name:               "trailing whitespace name rejected for ClientSecret",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("client-secret "), types.StringNull()),
 			expectError:        true,
+			expectedPath:       path.Root("name"),
 			expectedErrSummary: "Invalid Secret Name",
+		},
+		{
+			name:               "leading and trailing whitespace name rejected for ClientSecret",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue(" client-secret "), types.StringNull()),
+			expectError:        true,
+			expectedPath:       path.Root("name"),
+			expectedErrSummary: "Invalid Secret Name",
+		},
+		{
+			name:               "whitespace-only name rejected for SymmetricKey",
+			model:              baseModel(types.StringValue("SymmetricKey"), types.StringValue("   "), types.StringNull()),
+			expectError:        true,
+			expectedPath:       path.Root("name"),
+			expectedErrSummary: "Invalid Secret Name",
+		},
+		{
+			name:               "leading whitespace name rejected for SymmetricKey",
+			model:              baseModel(types.StringValue("SymmetricKey"), types.StringValue(" padded-key"), types.StringNull()),
+			expectError:        true,
+			expectedPath:       path.Root("name"),
+			expectedErrSummary: "Invalid Secret Name",
+		},
+		{
+			name:               "trailing whitespace name rejected for SymmetricKey",
+			model:              baseModel(types.StringValue("SymmetricKey"), types.StringValue("padded-key "), types.StringNull()),
+			expectError:        true,
+			expectedPath:       path.Root("name"),
+			expectedErrSummary: "Invalid Secret Name",
+		},
+		{
+			name:               "leading and trailing whitespace name rejected for SymmetricKey",
+			model:              baseModel(types.StringValue("SymmetricKey"), types.StringValue(" padded-key "), types.StringNull()),
+			expectError:        true,
+			expectedPath:       path.Root("name"),
+			expectedErrSummary: "Invalid Secret Name",
+		},
+		{
+			name:               "explicit expires_at rejected when type is Certificate",
+			model:              baseModel(types.StringValue("Certificate"), types.StringNull(), types.StringValue("2026-12-31T23:59:59Z")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Configuration",
+		},
+		{
+			name:               "explicit expires_at rejected when type is omitted and defaults to Certificate",
+			model:              baseModel(types.StringNull(), types.StringNull(), types.StringValue("2026-12-31T23:59:59Z")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Configuration",
+		},
+		{
+			name:               "explicit expires_at rejected when type is SymmetricKey",
+			model:              baseModel(types.StringValue("SymmetricKey"), types.StringValue("primary-key"), types.StringValue("2026-12-31T23:59:59Z")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Configuration",
+		},
+		{
+			name:               "unknown type with non-canonical expires_at rejected",
+			model:              baseModel(types.StringUnknown(), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59+02:00")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects date-only non-RFC3339 value",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects zone-less timestamp",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects non-timestamp string",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("not-a-timestamp")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects non-UTC positive offset",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59+02:00")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects non-canonical +00:00 offset",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59+00:00")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects non-canonical -00:00 offset",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59-00:00")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects trailing fractional zeros",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59.123000Z")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects all-zero fractional seconds",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59.000000Z")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects sub-microsecond nanoseconds",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("2026-12-31T23:59:59.1234567Z")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
+		},
+		{
+			name:               "ClientSecret expires_at rejects explicit empty string",
+			model:              baseModel(types.StringValue("ClientSecret"), types.StringValue("primary-client-secret"), types.StringValue("")),
+			expectError:        true,
+			expectedPath:       path.Root("expires_at"),
+			expectedErrSummary: "Invalid Secret Expiration Timestamp",
 		},
 	}
 
@@ -622,11 +1155,11 @@ func TestUnitTrustProviderSecretValidateConfig(t *testing.T) {
 				return
 			}
 
-			require.True(t, resp.Diagnostics.HasError(), "expected diagnostic error on path.Root(\"name\")")
+			require.True(t, resp.Diagnostics.HasError(), "expected diagnostic error on %s", tc.expectedPath)
 
 			foundPathMatch := false
 			for _, d := range resp.Diagnostics.Errors() {
-				if withPath, ok := d.(diag.DiagnosticWithPath); ok && withPath.Path().Equal(path.Root("name")) {
+				if withPath, ok := d.(diag.DiagnosticWithPath); ok && withPath.Path().Equal(tc.expectedPath) {
 					if tc.expectedErrSummary == "" || d.Summary() == tc.expectedErrSummary {
 						foundPathMatch = true
 						break
@@ -636,7 +1169,8 @@ func TestUnitTrustProviderSecretValidateConfig(t *testing.T) {
 			require.True(
 				t,
 				foundPathMatch,
-				"expected error diagnostic at path.Root(\"name\") with summary %q, got: %v",
+				"expected error diagnostic at %s with summary %q, got: %v",
+				tc.expectedPath,
 				tc.expectedErrSummary,
 				resp.Diagnostics,
 			)
@@ -644,7 +1178,7 @@ func TestUnitTrustProviderSecretValidateConfig(t *testing.T) {
 	}
 }
 
-// TestUnitTrustProviderSecretModifyPlan verifies plan modification rules for name and created_at.
+// TestUnitTrustProviderSecretModifyPlan verifies plan modification rules for name, expires_at, and created_at.
 func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 	t.Parallel()
 
@@ -728,14 +1262,20 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 		require.True(t, resp.Plan.Raw.Equal(planRaw), "expected create plan to pass through unchanged")
 	})
 
+	const (
+		existingExpiresAt = "2035-12-31T23:59:59Z"
+		updatedExpiresAt  = "2036-06-30T12:00:00Z"
+	)
+
 	updateCases := []struct {
 		name              string
 		buildModels       func() (config, state, plan models.TrustProviderSecretResourceModel)
 		expectedName      types.String
+		expectedExpiresAt types.String
 		expectedCreatedAt types.String
 	}{
 		{
-			name: "unnamed secret unchanged preserves state name and created_at with zero drift",
+			name: "unnamed SymmetricKey unchanged preserves state name, expires_at, and created_at with zero drift",
 			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
 				state := baseState()
 				config := models.TrustProviderSecretResourceModel{
@@ -750,14 +1290,41 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 				}
 				plan := state
 				plan.Name = types.StringUnknown()
+				plan.ExpiresAt = types.StringUnknown()
 				plan.CreatedAt = types.StringUnknown()
 				return config, state, plan
 			},
 			expectedName:      types.StringValue(thumbprintName),
+			expectedExpiresAt: types.StringValue(""),
 			expectedCreatedAt: types.StringValue(existingCreatedAt),
 		},
 		{
-			name: "unnamed secret rotation with new secret marks name and created_at unknown",
+			name: "SymmetricKey unchanged preserves non-empty prior state expires_at",
+			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseState()
+				state.Name = types.StringValue("primary-key")
+				state.ExpiresAt = types.StringValue(existingExpiresAt)
+				config := models.TrustProviderSecretResourceModel{
+					ID:              types.StringNull(),
+					TrustProviderID: types.StringValue(trustProviderID),
+					Secret:          types.StringValue("secret-v1"),
+					Name:            types.StringValue("primary-key"),
+					Type:            types.StringValue("SymmetricKey"),
+					Subject:         types.StringNull(),
+					ExpiresAt:       types.StringNull(),
+					CreatedAt:       types.StringNull(),
+				}
+				plan := state
+				plan.ExpiresAt = types.StringUnknown()
+				plan.CreatedAt = types.StringUnknown()
+				return config, state, plan
+			},
+			expectedName:      types.StringValue("primary-key"),
+			expectedExpiresAt: types.StringValue(existingExpiresAt),
+			expectedCreatedAt: types.StringValue(existingCreatedAt),
+		},
+		{
+			name: "unnamed secret rotation with new secret marks name, expires_at, and created_at unknown",
 			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
 				state := baseState()
 				config := models.TrustProviderSecretResourceModel{
@@ -775,10 +1342,11 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 				return config, state, plan
 			},
 			expectedName:      types.StringUnknown(),
+			expectedExpiresAt: types.StringUnknown(),
 			expectedCreatedAt: types.StringUnknown(),
 		},
 		{
-			name: "unnamed secret rotation with unknown secret marks name and created_at unknown",
+			name: "unnamed secret rotation with unknown secret marks name, expires_at, and created_at unknown",
 			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
 				state := baseState()
 				config := models.TrustProviderSecretResourceModel{
@@ -796,10 +1364,11 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 				return config, state, plan
 			},
 			expectedName:      types.StringUnknown(),
+			expectedExpiresAt: types.StringUnknown(),
 			expectedCreatedAt: types.StringUnknown(),
 		},
 		{
-			name: "named metadata-only rename preserves configured name and prior created_at",
+			name: "named SymmetricKey metadata-only rename preserves configured name, state expires_at, and prior created_at",
 			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
 				state := baseState()
 				state.Name = types.StringValue("old-key-name")
@@ -815,14 +1384,16 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 				}
 				plan := state
 				plan.Name = types.StringValue("new-key-name")
+				plan.ExpiresAt = types.StringUnknown()
 				plan.CreatedAt = types.StringUnknown()
 				return config, state, plan
 			},
 			expectedName:      types.StringValue("new-key-name"),
+			expectedExpiresAt: types.StringValue(""),
 			expectedCreatedAt: types.StringValue(existingCreatedAt),
 		},
 		{
-			name: "named secret rotation keeps configured name and marks created_at unknown",
+			name: "named SymmetricKey rotation keeps configured name and marks expires_at and created_at unknown",
 			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
 				state := baseState()
 				state.Name = types.StringValue("primary-key")
@@ -842,10 +1413,192 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 				return config, state, plan
 			},
 			expectedName:      types.StringValue("primary-key"),
+			expectedExpiresAt: types.StringUnknown(),
 			expectedCreatedAt: types.StringUnknown(),
 		},
 		{
-			name: "identity change on type while secret unchanged marks created_at unknown",
+			name: "ClientSecret omitting expires_at when prior state had expiration plans empty expires_at and preserves created_at",
+			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseState()
+				state.Type = types.StringValue("ClientSecret")
+				state.Name = types.StringValue("primary-client-secret")
+				state.ExpiresAt = types.StringValue(existingExpiresAt)
+				config := models.TrustProviderSecretResourceModel{
+					ID:              types.StringNull(),
+					TrustProviderID: types.StringValue(trustProviderID),
+					Secret:          types.StringValue("secret-v1"),
+					Name:            types.StringValue("primary-client-secret"),
+					Type:            types.StringValue("ClientSecret"),
+					Subject:         types.StringNull(),
+					ExpiresAt:       types.StringNull(),
+					CreatedAt:       types.StringNull(),
+				}
+				plan := state
+				plan.ExpiresAt = types.StringUnknown()
+				plan.CreatedAt = types.StringUnknown()
+				return config, state, plan
+			},
+			expectedName:      types.StringValue("primary-client-secret"),
+			expectedExpiresAt: types.StringValue(""),
+			expectedCreatedAt: types.StringValue(existingCreatedAt),
+		},
+		{
+			name: "ClientSecret omitting expires_at when prior state already had empty expires_at plans empty expires_at with zero drift",
+			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseState()
+				state.Type = types.StringValue("ClientSecret")
+				state.Name = types.StringValue("primary-client-secret")
+				state.ExpiresAt = types.StringValue("")
+				config := models.TrustProviderSecretResourceModel{
+					ID:              types.StringNull(),
+					TrustProviderID: types.StringValue(trustProviderID),
+					Secret:          types.StringValue("secret-v1"),
+					Name:            types.StringValue("primary-client-secret"),
+					Type:            types.StringValue("ClientSecret"),
+					Subject:         types.StringNull(),
+					ExpiresAt:       types.StringNull(),
+					CreatedAt:       types.StringNull(),
+				}
+				plan := state
+				plan.ExpiresAt = types.StringUnknown()
+				plan.CreatedAt = types.StringUnknown()
+				return config, state, plan
+			},
+			expectedName:      types.StringValue("primary-client-secret"),
+			expectedExpiresAt: types.StringValue(""),
+			expectedCreatedAt: types.StringValue(existingCreatedAt),
+		},
+		{
+			name: "ClientSecret metadata-only update preserves configured name and expires_at and prior created_at",
+			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseState()
+				state.Type = types.StringValue("ClientSecret")
+				state.Name = types.StringValue("primary-client-secret")
+				state.ExpiresAt = types.StringValue(existingExpiresAt)
+				config := models.TrustProviderSecretResourceModel{
+					ID:              types.StringNull(),
+					TrustProviderID: types.StringValue(trustProviderID),
+					Secret:          types.StringValue("secret-v1"),
+					Name:            types.StringValue("renamed-client-secret"),
+					Type:            types.StringValue("ClientSecret"),
+					Subject:         types.StringNull(),
+					ExpiresAt:       types.StringValue(updatedExpiresAt),
+					CreatedAt:       types.StringNull(),
+				}
+				plan := state
+				plan.Name = types.StringValue("renamed-client-secret")
+				plan.ExpiresAt = types.StringValue(updatedExpiresAt)
+				plan.CreatedAt = types.StringUnknown()
+				return config, state, plan
+			},
+			expectedName:      types.StringValue("renamed-client-secret"),
+			expectedExpiresAt: types.StringValue(updatedExpiresAt),
+			expectedCreatedAt: types.StringValue(existingCreatedAt),
+		},
+		{
+			name: "ClientSecret secret rotation with configured expires_at marks created_at unknown and keeps expires_at",
+			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseState()
+				state.Type = types.StringValue("ClientSecret")
+				state.Name = types.StringValue("primary-client-secret")
+				state.ExpiresAt = types.StringValue(existingExpiresAt)
+				config := models.TrustProviderSecretResourceModel{
+					ID:              types.StringNull(),
+					TrustProviderID: types.StringValue(trustProviderID),
+					Secret:          types.StringValue("secret-v2"),
+					Name:            types.StringValue("primary-client-secret"),
+					Type:            types.StringValue("ClientSecret"),
+					Subject:         types.StringNull(),
+					ExpiresAt:       types.StringValue(updatedExpiresAt),
+					CreatedAt:       types.StringNull(),
+				}
+				plan := state
+				plan.Secret = types.StringValue("secret-v2")
+				plan.ExpiresAt = types.StringValue(updatedExpiresAt)
+				return config, state, plan
+			},
+			expectedName:      types.StringValue("primary-client-secret"),
+			expectedExpiresAt: types.StringValue(updatedExpiresAt),
+			expectedCreatedAt: types.StringUnknown(),
+		},
+		{
+			name: "ClientSecret secret rotation with omitted expires_at marks created_at unknown and plans empty expires_at",
+			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseState()
+				state.Type = types.StringValue("ClientSecret")
+				state.Name = types.StringValue("primary-client-secret")
+				state.ExpiresAt = types.StringValue(existingExpiresAt)
+				config := models.TrustProviderSecretResourceModel{
+					ID:              types.StringNull(),
+					TrustProviderID: types.StringValue(trustProviderID),
+					Secret:          types.StringValue("secret-v2"),
+					Name:            types.StringValue("primary-client-secret"),
+					Type:            types.StringValue("ClientSecret"),
+					Subject:         types.StringNull(),
+					ExpiresAt:       types.StringNull(),
+					CreatedAt:       types.StringNull(),
+				}
+				plan := state
+				plan.Secret = types.StringValue("secret-v2")
+				plan.ExpiresAt = types.StringUnknown()
+				return config, state, plan
+			},
+			expectedName:      types.StringValue("primary-client-secret"),
+			expectedExpiresAt: types.StringValue(""),
+			expectedCreatedAt: types.StringUnknown(),
+		},
+		{
+			name: "Certificate unchanged preserves state name, expires_at, and created_at",
+			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseState()
+				state.Type = types.StringValue("Certificate")
+				state.ExpiresAt = types.StringValue(existingExpiresAt)
+				config := models.TrustProviderSecretResourceModel{
+					ID:              types.StringNull(),
+					TrustProviderID: types.StringValue(trustProviderID),
+					Secret:          types.StringValue("secret-v1"),
+					Name:            types.StringNull(),
+					Type:            types.StringValue("Certificate"),
+					Subject:         types.StringNull(),
+					ExpiresAt:       types.StringNull(),
+					CreatedAt:       types.StringNull(),
+				}
+				plan := state
+				plan.Name = types.StringUnknown()
+				plan.ExpiresAt = types.StringUnknown()
+				plan.CreatedAt = types.StringUnknown()
+				return config, state, plan
+			},
+			expectedName:      types.StringValue(thumbprintName),
+			expectedExpiresAt: types.StringValue(existingExpiresAt),
+			expectedCreatedAt: types.StringValue(existingCreatedAt),
+		},
+		{
+			name: "Certificate secret rotation marks name, expires_at, and created_at unknown",
+			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseState()
+				state.Type = types.StringValue("Certificate")
+				state.ExpiresAt = types.StringValue(existingExpiresAt)
+				config := models.TrustProviderSecretResourceModel{
+					ID:              types.StringNull(),
+					TrustProviderID: types.StringValue(trustProviderID),
+					Secret:          types.StringValue("rotated-cert-pem"),
+					Name:            types.StringNull(),
+					Type:            types.StringValue("Certificate"),
+					Subject:         types.StringNull(),
+					ExpiresAt:       types.StringNull(),
+					CreatedAt:       types.StringNull(),
+				}
+				plan := state
+				plan.Secret = types.StringValue("rotated-cert-pem")
+				return config, state, plan
+			},
+			expectedName:      types.StringUnknown(),
+			expectedExpiresAt: types.StringUnknown(),
+			expectedCreatedAt: types.StringUnknown(),
+		},
+		{
+			name: "identity change on type while secret unchanged marks expires_at and created_at unknown",
 			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
 				state := baseState()
 				config := models.TrustProviderSecretResourceModel{
@@ -863,10 +1616,11 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 				return config, state, plan
 			},
 			expectedName:      types.StringValue(thumbprintName),
+			expectedExpiresAt: types.StringUnknown(),
 			expectedCreatedAt: types.StringUnknown(),
 		},
 		{
-			name: "identity change on trust_provider_id while secret unchanged marks created_at unknown",
+			name: "identity change on trust_provider_id while secret unchanged marks expires_at and created_at unknown",
 			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
 				state := baseState()
 				config := models.TrustProviderSecretResourceModel{
@@ -884,10 +1638,11 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 				return config, state, plan
 			},
 			expectedName:      types.StringValue(thumbprintName),
+			expectedExpiresAt: types.StringUnknown(),
 			expectedCreatedAt: types.StringUnknown(),
 		},
 		{
-			name: "upgrade from empty prior state created_at marks created_at unknown",
+			name: "upgrade from empty prior state created_at marks created_at unknown while preserving expires_at",
 			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
 				state := baseState()
 				state.CreatedAt = types.StringValue("")
@@ -906,10 +1661,11 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 				return config, state, plan
 			},
 			expectedName:      types.StringValue(thumbprintName),
+			expectedExpiresAt: types.StringValue(""),
 			expectedCreatedAt: types.StringUnknown(),
 		},
 		{
-			name: "upgrade from null prior state created_at marks created_at unknown",
+			name: "upgrade from null prior state created_at marks created_at unknown while preserving expires_at",
 			buildModels: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
 				state := baseState()
 				state.CreatedAt = types.StringNull()
@@ -928,6 +1684,7 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 				return config, state, plan
 			},
 			expectedName:      types.StringValue(thumbprintName),
+			expectedExpiresAt: types.StringValue(""),
 			expectedCreatedAt: types.StringUnknown(),
 		},
 	}
@@ -956,13 +1713,14 @@ func TestUnitTrustProviderSecretModifyPlan(t *testing.T) {
 			diags := resp.Plan.Get(ctx, &got)
 			require.False(t, diags.HasError(), "unexpected error reading modified plan: %v", diags)
 			require.Equal(t, tc.expectedName, got.Name)
+			require.Equal(t, tc.expectedExpiresAt, got.ExpiresAt)
 			require.Equal(t, tc.expectedCreatedAt, got.CreatedAt)
 		})
 	}
 }
 
-// TestUnitTrustProviderSecretIsMetadataOnlySymmetricKeyUpdate verifies when Update omits secret material.
-func TestUnitTrustProviderSecretIsMetadataOnlySymmetricKeyUpdate(t *testing.T) {
+// TestUnitTrustProviderSecretIsMetadataOnlySecretUpdate verifies when Update omits secret material.
+func TestUnitTrustProviderSecretIsMetadataOnlySecretUpdate(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -1073,6 +1831,134 @@ func TestUnitTrustProviderSecretIsMetadataOnlySymmetricKeyUpdate(t *testing.T) {
 			},
 			expected: false,
 		},
+		{
+			name: "metadata-only ClientSecret rename returns true",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				plan := state
+				plan.Name = types.StringValue("renamed-client-secret")
+				return plan, state
+			},
+			expected: true,
+		},
+		{
+			name: "metadata-only ClientSecret expires_at update returns true",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				state.ExpiresAt = types.StringValue("2035-12-31T23:59:59Z")
+				plan := state
+				plan.ExpiresAt = types.StringValue("2036-06-30T12:00:00Z")
+				return plan, state
+			},
+			expected: true,
+		},
+		{
+			name: "metadata-only ClientSecret clearing expires_at returns true",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				state.ExpiresAt = types.StringValue("2035-12-31T23:59:59Z")
+				plan := state
+				plan.ExpiresAt = types.StringValue("")
+				return plan, state
+			},
+			expected: true,
+		},
+		{
+			name: "metadata-only ClientSecret rename and expires_at change returns true",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				state.ExpiresAt = types.StringValue("2035-12-31T23:59:59Z")
+				plan := state
+				plan.Name = types.StringValue("renamed-client-secret")
+				plan.ExpiresAt = types.StringValue("2036-06-30T12:00:00Z")
+				return plan, state
+			},
+			expected: true,
+		},
+		{
+			name: "ClientSecret secret rotation returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				plan := state
+				plan.Secret = types.StringValue("secret-v2")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "ClientSecret trust_provider_id change with unchanged secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				plan := state
+				plan.TrustProviderID = types.StringValue(otherProviderID)
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "type change from SymmetricKey to ClientSecret with unchanged secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				plan := baseModel()
+				plan.Type = types.StringValue("ClientSecret")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "type change from ClientSecret to SymmetricKey with unchanged secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				plan := baseModel()
+				plan.Type = types.StringValue("SymmetricKey")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "type change from ClientSecret to Certificate with unchanged secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				plan := baseModel()
+				plan.Type = types.StringValue("Certificate")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "ClientSecret with null prior state secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				state.Secret = types.StringNull()
+				plan := state
+				plan.Secret = types.StringValue("secret-v1")
+				plan.Name = types.StringValue("renamed-client-secret")
+				return plan, state
+			},
+			expected: false,
+		},
+		{
+			name: "ClientSecret with unknown prior state secret returns false",
+			build: func() (models.TrustProviderSecretResourceModel, models.TrustProviderSecretResourceModel) {
+				state := baseModel()
+				state.Type = types.StringValue("ClientSecret")
+				state.Secret = types.StringUnknown()
+				plan := state
+				plan.Secret = types.StringValue("secret-v1")
+				plan.Name = types.StringValue("renamed-client-secret")
+				return plan, state
+			},
+			expected: false,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -1080,7 +1966,7 @@ func TestUnitTrustProviderSecretIsMetadataOnlySymmetricKeyUpdate(t *testing.T) {
 			t.Parallel()
 
 			plan, state := tc.build()
-			got := isMetadataOnlySymmetricKeyUpdate(plan, state)
+			got := isMetadataOnlySecretUpdate(plan, state)
 			require.Equal(t, tc.expected, got)
 		})
 	}
