@@ -129,6 +129,14 @@ func (r *serverWorkloadResource) Schema(
 						Description: "Aembit MCP Authorization Server URL",
 						Computed:    true,
 					},
+					"aembit_mcp_connector_url": schema.StringAttribute{
+						Description: "Aembit MCP Connector URL for the hosted MCP Identity Gateway (`https://<gateway-host>/mcp/<server-workload-id>`). " +
+							"Populated only when `app_protocol` is `MCP`. If you use a custom MCP Identity Gateway host, replace the hostname and keep `/mcp/<server-workload-id>`.",
+						Computed: true,
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.UseStateForUnknown(),
+						},
+					},
 					"port": schema.Int64Attribute{
 						Description: "Port of the Server Workload service endpoint.",
 						Required:    true,
@@ -578,6 +586,13 @@ func convertServerWorkloadDTOToModel(
 	model.Tags = newTagsModelFromPlan(ctx, planModel.Tags)
 	model.TagsAll = newTagsModel(ctx, dto.Tags)
 
+	mcpConnectorURL := types.StringNull()
+	if dto.ServiceEndpoint.AppProtocol == "MCP" {
+		if connectorURL := formatMCPConnectorURL(stackDomain, tenant, dto.ExternalID); connectorURL != "" {
+			mcpConnectorURL = types.StringValue(connectorURL)
+		}
+	}
+
 	model.ServiceEndpoint = &models.ServiceEndpointModel{
 		ID:                types.Int64Value(int64(dto.ServiceEndpoint.ID)),
 		ExternalID:        types.StringValue(dto.ServiceEndpoint.ExternalID),
@@ -593,6 +608,7 @@ func convertServerWorkloadDTOToModel(
 		MCPAuthorizationServerURL: types.StringValue(
 			fmt.Sprintf(mcpAuthServerTemplate, tenant, stackDomain),
 		),
+		MCPConnectorURL: mcpConnectorURL,
 	}
 	model.ServiceEndpoint.HTTPHeaders = newHTTPHeadersModel(ctx, dto.ServiceEndpoint.HTTPHeaders)
 

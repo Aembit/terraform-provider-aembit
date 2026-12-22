@@ -85,6 +85,7 @@ Optional:
 Read-Only:
 
 - `aembit_mcp_authorization_server_url` (String) Aembit MCP Authorization Server URL
+- `aembit_mcp_connector_url` (String) Aembit MCP Connector URL for the hosted MCP Identity Gateway (`https://<gateway-host>/mcp/<server-workload-id>`). Populated only when `app_protocol` is `MCP`. If you use a custom MCP Identity Gateway host, replace the hostname and keep `/mcp/<server-workload-id>`.
 - `external_id` (String) Unique identifier of the service endpoint.
 - `id` (Number) Number identifier of the service endpoint.
 

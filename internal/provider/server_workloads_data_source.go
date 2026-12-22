@@ -107,6 +107,11 @@ func (d *serverWorkloadsDataSource) Schema(
 									Description: "Aembit MCP Authorization Server URL",
 									Computed:    true,
 								},
+								"aembit_mcp_connector_url": schema.StringAttribute{
+									Description: "Aembit MCP Connector URL for the hosted MCP Identity Gateway (`https://<gateway-host>/mcp/<server-workload-id>`). " +
+										"Populated only when `app_protocol` is `MCP`. If you use a custom MCP Identity Gateway host, replace the hostname and keep `/mcp/<server-workload-id>`.",
+									Computed: true,
+								},
 								"port": schema.Int64Attribute{
 									Description: "port of the service endpoint.",
 									Computed:    true,

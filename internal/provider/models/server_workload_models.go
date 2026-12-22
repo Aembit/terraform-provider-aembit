@@ -34,6 +34,7 @@ type ServiceEndpointModel struct {
 	TLS                       types.Bool   `tfsdk:"tls"`
 	URLPath                   types.String `tfsdk:"url_path"`
 	MCPAuthorizationServerURL types.String `tfsdk:"aembit_mcp_authorization_server_url"`
+	MCPConnectorURL           types.String `tfsdk:"aembit_mcp_connector_url"`
 
 	WorkloadServiceAuthentication *WorkloadServiceAuthenticationModel `tfsdk:"authentication_config"`
 	TLSVerification               types.String                        `tfsdk:"tls_verification"`
