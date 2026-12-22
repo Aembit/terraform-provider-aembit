@@ -447,3 +447,100 @@ func TestRegex_UrlPath_Invalid(t *testing.T) {
 		})
 	}
 }
+
+// TestRegex_OAuthClientIdArn verifies that OAuthClientIdArnRegex accepts valid Aembit OAuth Private Client ARNs
+// and rejects malformed or unrelated strings.
+func TestRegex_OAuthClientIdArn(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input string
+		want  bool
+	}{
+		{
+			name:  "valid lowercase uuid",
+			input: "aembit:useast2:a1b2c3:identity:oauth_private_client:550e8400-e29b-41d4-a716-446655440000",
+			want:  true,
+		},
+		{
+			name:  "valid uppercase uuid",
+			input: "aembit:useast2:a1b2c3:identity:oauth_private_client:550E8400-E29B-41D4-A716-446655440000",
+			want:  true,
+		},
+		{
+			name:  "valid mixed case uuid with hyphens and underscores in stack and tenant",
+			input: "aembit:us_east-2:my_tenant-01:identity:oauth_private_client:a3Bb189e-8Bf9-3888-9912-acE4e6543002",
+			want:  true,
+		},
+		{
+			name:  "empty string",
+			input: "",
+			want:  false,
+		},
+		{
+			name:  "wrong prefix",
+			input: "arn:useast2:a1b2c3:identity:oauth_private_client:550e8400-e29b-41d4-a716-446655440000",
+			want:  false,
+		},
+		{
+			name:  "missing tenant segment",
+			input: "aembit:useast2:identity:oauth_private_client:550e8400-e29b-41d4-a716-446655440000",
+			want:  false,
+		},
+		{
+			name:  "missing stack segment",
+			input: "aembit::a1b2c3:identity:oauth_private_client:550e8400-e29b-41d4-a716-446655440000",
+			want:  false,
+		},
+		{
+			name:  "wrong identity kind",
+			input: "aembit:useast2:a1b2c3:identity:oauth_public_client:550e8400-e29b-41d4-a716-446655440000",
+			want:  false,
+		},
+		{
+			name:  "wrong namespace segment",
+			input: "aembit:useast2:a1b2c3:workload:oauth_private_client:550e8400-e29b-41d4-a716-446655440000",
+			want:  false,
+		},
+		{
+			name:  "non-uuid suffix",
+			input: "aembit:useast2:a1b2c3:identity:oauth_private_client:not-a-uuid",
+			want:  false,
+		},
+		{
+			name:  "uuid missing dashes",
+			input: "aembit:useast2:a1b2c3:identity:oauth_private_client:550e8400e29b41d4a716446655440000",
+			want:  false,
+		},
+		{
+			name:  "uuid with invalid hex characters",
+			input: "aembit:useast2:a1b2c3:identity:oauth_private_client:550e8400-e29b-41d4-a716-44665544zzzz",
+			want:  false,
+		},
+		{
+			name:  "trailing whitespace",
+			input: "aembit:useast2:a1b2c3:identity:oauth_private_client:550e8400-e29b-41d4-a716-446655440000 ",
+			want:  false,
+		},
+		{
+			name:  "leading whitespace",
+			input: " aembit:useast2:a1b2c3:identity:oauth_private_client:550e8400-e29b-41d4-a716-446655440000",
+			want:  false,
+		},
+		{
+			name:  "extra trailing text",
+			input: "aembit:useast2:a1b2c3:identity:oauth_private_client:550e8400-e29b-41d4-a716-446655440000:extra",
+			want:  false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := OAuthClientIdArnRegex.MatchString(tc.input); got != tc.want {
+				t.Errorf("OAuthClientIdArnRegex.MatchString(%q) = %v, want %v", tc.input, got, tc.want)
+			}
+		})
+	}
+}

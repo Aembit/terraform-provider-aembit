@@ -73,6 +73,14 @@ resource "aembit_trust_provider" "kerberos" {
 		source_ip = "source_ip"
 	}
 }
+
+resource "aembit_trust_provider" "oauth_private_client" {
+	name = "OAuth Private Client Trust Provider"
+	is_active = true
+	oauth_private_client = {
+		zero_ui_enabled = false
+	}
+}
 ```
 
 ## Changes for v1.21
@@ -106,6 +114,7 @@ Please make sure to update your configuration accordingly.
 - `is_active` (Boolean) Active status of the Trust Provider.
 - `kerberos` (Attributes) Kerberos type Trust Provider configuration. (see [below for nested schema](#nestedatt--kerberos))
 - `kubernetes_service_account` (Attributes) Kubernetes Service Account type Trust Provider configuration. (see [below for nested schema](#nestedatt--kubernetes_service_account))
+- `oauth_private_client` (Attributes) OAuth Private Client type Trust Provider configuration. (see [below for nested schema](#nestedatt--oauth_private_client))
 - `oidc_id_token` (Attributes) OIDC ID Token type Trust Provider configuration. (see [below for nested schema](#nestedatt--oidc_id_token))
 - `resource_set_id` (String) ResourceSet unique identifier of the Trust Provider.
 - `tags` (Map of String) Tags are key-value pairs.
@@ -312,6 +321,14 @@ Optional:
 - `service_account_names` (Set of String) The set of accepted Service Account Name values of the associated Kubernetes Service Account Token. Used only for cases where multiple Service Account Names can be matched.
 - `subject` (String) The Subject (`sub` claim) of the Kubernetes Service Account Token.
 - `subjects` (Set of String) The set of accepted Subject values of the associated Kubernetes Service Account Token. Used only for cases where multiple Subjects can be matched.
+
+
+<a id="nestedatt--oauth_private_client"></a>
+### Nested Schema for `oauth_private_client`
+
+Optional:
+
+- `zero_ui_enabled` (Boolean) Enables Zero-UI mode so Aembit does not display an Aembit UI for errors.
 
 
 <a id="nestedatt--oidc_id_token"></a>

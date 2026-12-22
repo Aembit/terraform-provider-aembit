@@ -73,6 +73,14 @@ resource "aembit_trust_provider" "kerberos" {
 		source_ip = "source_ip"
 	}
 }
+
+resource "aembit_trust_provider" "oauth_private_client" {
+	name = "OAuth Private Client Trust Provider"
+	is_active = true
+	oauth_private_client = {
+		zero_ui_enabled = false
+	}
+}
 ```
 
 ## Changes for v1.21
