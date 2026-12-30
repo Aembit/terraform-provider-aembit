@@ -3,7 +3,6 @@ package provider
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"terraform-provider-aembit/internal/provider/models"
 	"terraform-provider-aembit/internal/provider/validators"
@@ -31,8 +30,6 @@ var (
 const mcpAuthServerTemplate string = "https://%s.mcp.%s/auth"
 
 const httpHeaderValueTypeDynamic = "dynamic"
-
-var httpHeaderTemplateRegex = regexp.MustCompile(`\$\{[^}]+\}`)
 
 // NewServerWorkloadResource is a helper function to simplify the provider implementation.
 func NewServerWorkloadResource() resource.Resource {
@@ -562,7 +559,8 @@ func convertServerWorkloadModelToDTO(
 				Value: value,
 			}
 			// Literal headers leave ValueType empty, so the request is unchanged and the API defaults it to literal.
-			if httpHeaderTemplateRegex.MatchString(value) {
+			// Match Cloud's "${" trigger so malformed templates (e.g. "${}" or unclosed "${foo") are validated as dynamic.
+			if strings.Contains(value, "${") {
 				header.ValueType = httpHeaderValueTypeDynamic
 			}
 			workload.ServiceEndpoint.HTTPHeaders = append(workload.ServiceEndpoint.HTTPHeaders, header)

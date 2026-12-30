@@ -285,9 +285,11 @@ func TestConvertServerWorkloadModelToDTO_SetsDynamicValueTypeForTemplateHeaders(
 	}{
 		{name: "full template is dynamic", value: testDynamicHeaderValue, expectedValueType: httpHeaderValueTypeDynamic},
 		{name: "template with prefix is dynamic", value: "agent-${http.request.headers['x-agent-id']}", expectedValueType: httpHeaderValueTypeDynamic},
-		{name: "marker only is literal", value: "${", expectedValueType: ""},
-		{name: "empty template is literal", value: "${}", expectedValueType: ""},
-		{name: "unclosed template is literal", value: "price ${5", expectedValueType: ""},
+		{name: "marker only is dynamic", value: "${", expectedValueType: httpHeaderValueTypeDynamic},
+		{name: "empty template is dynamic", value: "${}", expectedValueType: httpHeaderValueTypeDynamic},
+		{name: "unclosed template is dynamic", value: "price ${5", expectedValueType: httpHeaderValueTypeDynamic},
+		{name: "dollar without brace is literal", value: "price $5", expectedValueType: ""},
+		{name: "braces without dollar is literal", value: "{value}", expectedValueType: ""},
 		{name: "plain value is literal", value: "*/*", expectedValueType: ""},
 	}
 
