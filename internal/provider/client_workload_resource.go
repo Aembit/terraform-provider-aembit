@@ -21,8 +21,13 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// errInvalidClientWorkloadIdentitiesConfig is the summary message for workload identity validation errors.
-const errInvalidClientWorkloadIdentitiesConfig = "Invalid client workload identities configuration"
+const (
+	// errInvalidClientWorkloadIdentitiesConfig is the summary message for workload identity validation errors.
+	errInvalidClientWorkloadIdentitiesConfig = "Invalid client workload identities configuration"
+
+	// mcpNonMixedIdentityDescription is the schema description note for MCP client workload identity types.
+	mcpNonMixedIdentityDescription = "When configured, it cannot be mixed with non-MCP client workload identity types.\n"
+)
 
 // Ensure the implementation satisfies the expected interfaces.
 var (
@@ -115,7 +120,7 @@ func (r *clientWorkloadResource) Schema(
 							Description: "Client identity type. Possible values are: \n" +
 								"\t* `aembitClientId`\n" +
 								"\t* `cimdClientId`\n\t\t" +
-								"When configured, it cannot be mixed with non-MCP client workload identity types.\n" +
+								mcpNonMixedIdentityDescription +
 								"\t* `awsAccountId`\n" +
 								"\t* `awsEc2InstanceId`\n" +
 								//"\t* `awsEcsServiceName`\n" +	// Hiding for now
@@ -137,8 +142,10 @@ func (r *clientWorkloadResource) Schema(
 								"\t* `k8sPodNamePrefix`\n" +
 								"\t* `k8sServiceAccountName`\n" +
 								"\t* `k8sServiceAccountUID`\n" +
+								"\t* `oauthClientId`\n\t\t" +
+								mcpNonMixedIdentityDescription +
 								"\t* `oauthRedirectUri`\n\t\t" +
-								"When configured, it cannot be mixed with non-MCP client workload identity types.\n" +
+								mcpNonMixedIdentityDescription +
 								"\t* `oauthScope`\n" +
 								"\t* `oidcIdToken`\n" +
 								"\t* `oidcIdTokenAudience`\n" +
@@ -179,6 +186,7 @@ func (r *clientWorkloadResource) Schema(
 									"k8sPodNamePrefix",
 									"k8sServiceAccountName",
 									"k8sServiceAccountUID",
+									"oauthClientId",
 									"oauthRedirectUri",
 									"oauthScope",
 									"oidcIdToken",
@@ -216,13 +224,13 @@ func (r *clientWorkloadResource) Schema(
 				},
 			},
 			"enforce_sso": schema.BoolAttribute{
-				Description: "Whether SSO authentication is enforced for MCP authorization. This is only applicable when the client workload identities use an MCP identity (`oauthRedirectUri` or `cimdClientId`), which cannot be mixed with other identity types.",
+				Description: "Whether SSO authentication is enforced for MCP authorization. This is only applicable when the client workload identities use an MCP identity (`oauthRedirectUri`, `cimdClientId`, or `oauthClientId`), which cannot be mixed with other identity types.",
 				Optional:    true,
 				Computed:    true,
 				Default:     booldefault.StaticBool(true),
 			},
 			"sso_identity_providers": schema.SetAttribute{
-				Description: "Set of SSO Identity Provider IDs used for MCP authorization. This is only applicable to MCP client workloads (`oauthRedirectUri` or `cimdClientId`) when `enforce_sso` is true.",
+				Description: "Set of SSO Identity Provider IDs used for MCP authorization. This is only applicable to MCP client workloads (`oauthRedirectUri`, `cimdClientId`, or `oauthClientId`) when `enforce_sso` is true.",
 				ElementType: types.StringType,
 				Optional:    true,
 				Computed:    true,
@@ -294,6 +302,9 @@ func (r *clientWorkloadResource) ValidateConfig(
 	if resp.Diagnostics.HasError() {
 		return
 	}
+
+	// OAuth Client ID values must be valid Aembit OAuth Private Client ARNs when known.
+	resp.Diagnostics.Append(validateOAuthClientIdIdentityTypeForConfig(identities)...)
 
 	effectiveEnforceSso := true
 	if config.EnforceSso.IsUnknown() {
@@ -666,15 +677,26 @@ func newClientWorkloadIdentityModel(
 	return s
 }
 
-// hasMcpIdentity returns true if any configured identity is an MCP client workload type (oauthRedirectUri or cimdClientId).
+// isMcpIdentityType returns true if identityType is an MCP client workload identity type
+// (oauthRedirectUri, cimdClientId, or oauthClientId).
+func isMcpIdentityType(identityType string) bool {
+	switch identityType {
+	case "oauthRedirectUri", "cimdClientId", "oauthClientId":
+		return true
+	default:
+		return false
+	}
+}
+
+// hasMcpIdentity returns true if any configured identity is an MCP client workload type
+// (oauthRedirectUri, cimdClientId, or oauthClientId).
 func hasMcpIdentity(identities []models.IdentitiesModel) bool {
 	for _, identity := range identities {
-		if identity.Type.IsNull() {
+		if identity.Type.IsNull() || identity.Type.IsUnknown() {
 			continue
 		}
 
-		val := identity.Type.ValueString()
-		if val == "oauthRedirectUri" || val == "cimdClientId" {
+		if isMcpIdentityType(identity.Type.ValueString()) {
 			return true
 		}
 	}
@@ -711,6 +733,11 @@ func validateMcpIdentityType(
 	}
 
 	diags.Append(validateCimdClientIdIdentityTypeForConfig(identities)...)
+	if diags.HasError() {
+		return diags
+	}
+
+	diags.Append(validateOAuthClientIdIdentityTypeForConfig(identities)...)
 	if diags.HasError() {
 		return diags
 	}
@@ -784,7 +811,36 @@ func validateCimdClientIdIdentityTypeForConfig(
 	return diags
 }
 
-// validateMcpIdentityTypeForConfig ensures MCP client identities (oauthRedirectUri or cimdClientId) cannot be mixed with non-MCP identities.
+// validateOAuthClientIdIdentityTypeForConfig validates that known oauthClientId identity values
+// conform to the Aembit OAuth Private Client ARN format. Null and unknown values are skipped so
+// dynamic references (such as aembit_trust_provider.<name>.client_id) validate cleanly during plan.
+func validateOAuthClientIdIdentityTypeForConfig(
+	identities []models.IdentitiesModel,
+) diag.Diagnostics {
+	var diags diag.Diagnostics
+
+	for _, identity := range identities {
+		if identity.Type.IsNull() || identity.Type.IsUnknown() || identity.Type.ValueString() != "oauthClientId" {
+			continue
+		}
+		if identity.Value.IsNull() || identity.Value.IsUnknown() {
+			continue
+		}
+
+		if !validators.OAuthClientIdArnRegex.MatchString(identity.Value.ValueString()) {
+			diags.AddAttributeError(
+				path.Root("identities"),
+				"Invalid OAuth Client ID Value",
+				"OAuth Client ID must be a valid Aembit OAuth Private Client ARN in the format aembit:<stack>:<tenant>:identity:oauth_private_client:<uuid>.",
+			)
+		}
+	}
+
+	return diags
+}
+
+// validateMcpIdentityTypeForConfig ensures MCP client identities (oauthRedirectUri, cimdClientId, or oauthClientId)
+// cannot be mixed with non-MCP identities.
 func validateMcpIdentityTypeForConfig(
 	identities []models.IdentitiesModel,
 ) (diag.Diagnostics, bool) {
@@ -793,12 +849,11 @@ func validateMcpIdentityTypeForConfig(
 	hasNonMcp := false
 
 	for _, identity := range identities {
-		if identity.Type.IsNull() {
+		if identity.Type.IsNull() || identity.Type.IsUnknown() {
 			continue
 		}
 
-		val := identity.Type.ValueString()
-		if val == "oauthRedirectUri" || val == "cimdClientId" {
+		if isMcpIdentityType(identity.Type.ValueString()) {
 			hasMcp = true
 			continue
 		}
@@ -810,7 +865,7 @@ func validateMcpIdentityTypeForConfig(
 		diags.AddAttributeError(
 			path.Root("identities"),
 			errInvalidClientWorkloadIdentitiesConfig,
-			"MCP client workload identities (`oauthRedirectUri` or `cimdClientId`) cannot be combined with other identity types.",
+			"MCP client workload identities (`oauthRedirectUri`, `cimdClientId`, or `oauthClientId`) cannot be combined with other identity types.",
 		)
 	}
 
@@ -831,7 +886,7 @@ func validateMcpConfigurationForConfig(
 			diags.AddAttributeError(
 				path.Root("sso_identity_providers"),
 				"Missing SSO Identity Providers configuration",
-				"`sso_identity_providers` must contain at least one identity provider when an MCP client identity (`oauthRedirectUri` or `cimdClientId`) is configured and `enforce_sso` is `true`.",
+				"`sso_identity_providers` must contain at least one identity provider when an MCP client identity (`oauthRedirectUri`, `cimdClientId`, or `oauthClientId`) is configured and `enforce_sso` is `true`.",
 			)
 		}
 
@@ -850,7 +905,7 @@ func validateMcpConfigurationForConfig(
 		diags.AddAttributeError(
 			path.Root("enforce_sso"),
 			"Invalid enforce_sso configuration",
-			"`enforce_sso` can only be set to `false` when one of the client workload identities has an MCP type (`oauthRedirectUri` or `cimdClientId`).",
+			"`enforce_sso` can only be set to `false` when one of the client workload identities has an MCP type (`oauthRedirectUri`, `cimdClientId`, or `oauthClientId`).",
 		)
 	}
 
@@ -858,17 +913,18 @@ func validateMcpConfigurationForConfig(
 		diags.AddAttributeError(
 			path.Root("sso_identity_providers"),
 			"Invalid SSO Identity Providers configuration",
-			"`sso_identity_providers` can only be configured when one of the client workload identities has an MCP type (`oauthRedirectUri` or `cimdClientId`).",
+			"`sso_identity_providers` can only be configured when one of the client workload identities has an MCP type (`oauthRedirectUri`, `cimdClientId`, or `oauthClientId`).",
 		)
 	}
 
 	return diags
 }
 
-// hasMcpIdentityDTO returns true if any identity in the DTO is an MCP client workload type (oauthRedirectUri or cimdClientId).
+// hasMcpIdentityDTO returns true if any identity in the DTO is an MCP client workload type
+// (oauthRedirectUri, cimdClientId, or oauthClientId).
 func hasMcpIdentityDTO(identities []aembit.ClientWorkloadIdentityDTO) bool {
 	for _, identity := range identities {
-		if identity.Type == "oauthRedirectUri" || identity.Type == "cimdClientId" {
+		if isMcpIdentityType(identity.Type) {
 			return true
 		}
 	}

@@ -29,6 +29,8 @@ type TrustProviderResourceModel struct {
 	OidcIdToken                  *TrustProviderOidcIdTokenModel                  `tfsdk:"oidc_id_token"`
 	TerraformWorkspace           *TrustProviderTerraformModel                    `tfsdk:"terraform_workspace"`
 	CertificateSignedAttestation *TrustProviderCertificateSignedAttestationModel `tfsdk:"certificate_signed_attestation"`
+	// OAuthPrivateClient holds configuration for an OAuth Private Client Trust Provider.
+	OAuthPrivateClient *TrustProviderOAuthPrivateClientModel `tfsdk:"oauth_private_client"`
 }
 
 // trustProviderDataSourceModel maps the datasource schema.
@@ -203,4 +205,10 @@ type TrustProviderGcpIapJwtModel struct {
 type TrustProviderGcpIapJwtCustomClaimModel struct {
 	ClaimKey   types.String `tfsdk:"claim_key"`
 	ClaimValue types.String `tfsdk:"claim_value"`
+}
+
+// TrustProviderOAuthPrivateClientModel maps the OAuth Private Client Trust Provider nested schema.
+type TrustProviderOAuthPrivateClientModel struct {
+	// ZeroUiEnabled indicates whether Zero-UI mode is enabled so Aembit does not display an Aembit UI for errors.
+	ZeroUiEnabled types.Bool `tfsdk:"zero_ui_enabled"`
 }

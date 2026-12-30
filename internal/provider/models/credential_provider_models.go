@@ -132,6 +132,8 @@ type OAuthCodeModel struct {
 	CustomParameters      []*CredentialProviderOAuthClientCustomParametersModel `tfsdk:"custom_parameters"`
 	IsPkceRequired        types.Bool                                            `tfsdk:"is_pkce_required"`
 	CallBackUrl           types.String                                          `tfsdk:"callback_url"`
+	// Issuer is the optional OAuth issuer URL.
+	Issuer types.String `tfsdk:"issuer"`
 }
 
 // CredentialProviderOAuthAuthorizationCodeModel maps OAuth Authorization Code Flow configuration.

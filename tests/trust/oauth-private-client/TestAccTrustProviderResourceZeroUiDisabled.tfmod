@@ -1,0 +1,10 @@
+provider "aembit" {
+}
+
+resource "aembit_trust_provider" "oauth_private_client" {
+	name      = "TF Acceptance OAuth Private Client - Modified"
+	is_active = true
+	oauth_private_client = {
+		zero_ui_enabled = false
+	}
+}
