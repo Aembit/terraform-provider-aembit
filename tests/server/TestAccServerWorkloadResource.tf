@@ -22,6 +22,7 @@ resource "aembit_server_workload" "test" {
 			host = "graph.microsoft.com"
 			user-agent = "curl/7.64.1"
 			accept = "*/*"
+			x-agent-id = "$${http.request.headers.x-agent-id}"
 		}
 	}
 }
@@ -42,6 +43,10 @@ resource "aembit_server_workload" "test_wildcard" {
 		authentication_config = {
 			method = "HTTP Authentication"
 			scheme = "Bearer"
+		}
+		http_headers = {
+			accept = "*/*"
+			x-agent-id = "$${http.request.headers.x-agent-id}"
 		}
 	}
 }

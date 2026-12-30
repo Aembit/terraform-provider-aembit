@@ -28,8 +28,18 @@ resource "aembit_server_workload" "test" {
 			"method" = "HTTP Authentication"
 			"scheme" = "Bearer"
 		}
+		http_headers = {
+			accept     = "*/*"
+			x-agent-id = "$${http.request.headers.x-agent-id}"
+		}
 	}
 }
 ```
+
+### HTTP Headers
+A header value that contains a `${...}` template is a Dynamic header: Aembit Edge resolves the template on each
+request. Any other value is a Literal header and is sent as is. In the example above, `accept` is
+Literal and `x-agent-id` is Dynamic. Terraform reads `${` as its own interpolation, so write it as `$${` in the
+configuration.
 
 {{ .SchemaMarkdown }}

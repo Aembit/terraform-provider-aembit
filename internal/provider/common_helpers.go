@@ -10,7 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
-func newHTTPHeadersModel(ctx context.Context, headers []aembit.KeyValuePair) types.Map {
+func newHTTPHeadersModel(ctx context.Context, headers []aembit.ServerWorkloadHTTPHeader) types.Map {
 	respMap := make(map[string]string)
 
 	if len(headers) > 0 {

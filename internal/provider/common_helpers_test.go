@@ -118,7 +118,7 @@ func TestNewHTTPHeadersModel(t *testing.T) {
 
 	testCases := []struct {
 		name       string
-		headers    []aembit.KeyValuePair
+		headers    []aembit.ServerWorkloadHTTPHeader
 		expectNull bool
 		expected   map[string]string
 	}{
@@ -129,12 +129,12 @@ func TestNewHTTPHeadersModel(t *testing.T) {
 		},
 		{
 			name:       "empty headers returns null map",
-			headers:    []aembit.KeyValuePair{},
+			headers:    []aembit.ServerWorkloadHTTPHeader{},
 			expectNull: true,
 		},
 		{
 			name: "populated headers returns populated map",
-			headers: []aembit.KeyValuePair{
+			headers: []aembit.ServerWorkloadHTTPHeader{
 				{Key: "X-Custom-A", Value: "val-a"},
 				{Key: "Authorization", Value: "Bearer token"},
 			},

@@ -74,6 +74,13 @@ func TestAccServerWorkloadsDataSource(t *testing.T) {
 							testServerWorkloadsDataSource,
 							"server_workloads.0.id",
 						),
+						resource.TestCheckTypeSetElemNestedAttrs(
+							testServerWorkloadsDataSource,
+							"server_workloads.*",
+							map[string]string{
+								"service_endpoint.http_headers.x-agent-id": "${http.request.headers.x-agent-id}",
+							},
+						),
 						// Find newly created entry
 						testFindServerWorkload(testServerWorkloadResource),
 					),

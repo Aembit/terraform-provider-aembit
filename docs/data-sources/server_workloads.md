@@ -46,7 +46,7 @@ Read-Only:
 Optional:
 
 - `authentication_config` (Attributes) Service authentication details. (see [below for nested schema](#nestedatt--server_workloads--service_endpoint--authentication_config))
-- `http_headers` (Map of String) HTTP Headers are key-value pairs.
+- `http_headers` (Map of String) HTTP Headers are key-value pairs. A header value that contains a `${...}` template is a Dynamic header: Aembit Edge resolves the template on each request.
 
 Read-Only:
 

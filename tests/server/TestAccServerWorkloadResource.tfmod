@@ -39,6 +39,10 @@ resource "aembit_server_workload" "test_wildcard" {
 			"method" = "HTTP Authentication"
 			"scheme" = "Bearer"
 		}
+		http_headers = {
+			accept = "application/json"
+			x-agent-id = "$${http.request.headers.x-user-id}"
+		}
 	}
 }
 
